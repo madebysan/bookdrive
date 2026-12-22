@@ -58,6 +58,16 @@
 		F3BC6AE07A8CABD6DA8D81FC /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = E7275788F77AE254BB7A50A7 /* GoogleSignInSwift */; };
 		F4ED54E4704BD0C59D45CD82 /* GoogleAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE6E58B666A9B0DB66397083 /* GoogleAuthService.swift */; };
 		F8234D10456F7D7230A15502 /* BookGridCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA39BE50634DF2228E3BB807 /* BookGridCardView.swift */; };
+		D1BE18B1BE42DC356D1262AB /* LocalBookFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71122C4BD4C01AA5936AD7C4 /* LocalBookFileTests.swift */; };
+		A7937D3BB44364B2E2E6ABE3 /* PlayerPositionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78453D541757723F693437A7 /* PlayerPositionTests.swift */; };
+		CA94DE17D85E3730DFB5C42F /* RemovedBookArchiveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D3FD185D560EC9D5F843B3 /* RemovedBookArchiveTests.swift */; };
+		03405C471AE80E9FE26CF67C /* TestAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = D77F933118D02098C061A6DE /* TestAudio.swift */; };
+		CDFCEF6D28F43290CEA10C37 /* LocalBookFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B7FBBF8616F4AEF1AA91F08 /* LocalBookFile.swift */; };
+		117D1EB0E4A3D13763356C07 /* GoogleSignInClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C1DCE38CE35A63ABCADB561 /* GoogleSignInClient.swift */; };
+		ED41388982FC5A454EEB3449 /* RemovedBookArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEB27C3BE4FA0EADBC307E17 /* RemovedBookArchive.swift */; };
+		5829A70F946F0ACAF8543EA4 /* GoogleAuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34C23F2A58845213C56B8ED3 /* GoogleAuthTests.swift */; };
+		CD32B298A4A822BCC69DA1DE /* StreamRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2EA7EBDEB5E623B9BFFE946 /* StreamRecoveryTests.swift */; };
+		52A4EF74319632968960C7FA /* LocalMediaServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A68CF5BB6692EA81B3EE2CC /* LocalMediaServer.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -133,6 +143,16 @@
 		F9C93B8F5DD0186A264C3596 /* ProgressExporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressExporterTests.swift; sourceTree = "<group>"; };
 		FB276A54CC94B7BBE4290B36 /* DriveCredential.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveCredential.swift; sourceTree = "<group>"; };
 		FE6E58B666A9B0DB66397083 /* GoogleAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleAuthService.swift; sourceTree = "<group>"; };
+		71122C4BD4C01AA5936AD7C4 /* LocalBookFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBookFileTests.swift; sourceTree = "<group>"; };
+		78453D541757723F693437A7 /* PlayerPositionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerPositionTests.swift; sourceTree = "<group>"; };
+		E3D3FD185D560EC9D5F843B3 /* RemovedBookArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemovedBookArchiveTests.swift; sourceTree = "<group>"; };
+		D77F933118D02098C061A6DE /* TestAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestAudio.swift; sourceTree = "<group>"; };
+		1B7FBBF8616F4AEF1AA91F08 /* LocalBookFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBookFile.swift; sourceTree = "<group>"; };
+		0C1DCE38CE35A63ABCADB561 /* GoogleSignInClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleSignInClient.swift; sourceTree = "<group>"; };
+		FEB27C3BE4FA0EADBC307E17 /* RemovedBookArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemovedBookArchive.swift; sourceTree = "<group>"; };
+		34C23F2A58845213C56B8ED3 /* GoogleAuthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleAuthTests.swift; sourceTree = "<group>"; };
+		F2EA7EBDEB5E623B9BFFE946 /* StreamRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamRecoveryTests.swift; sourceTree = "<group>"; };
+		3A68CF5BB6692EA81B3EE2CC /* LocalMediaServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalMediaServer.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -168,6 +188,7 @@
 				15F4858FB65548F6BEF9269D /* LibrarySync.swift */,
 				8C1C3C39174466B6634165AA /* LibraryView.swift */,
 				C91677EB9D49309524A8A517 /* LibraryViewModel.swift */,
+				FEB27C3BE4FA0EADBC307E17 /* RemovedBookArchive.swift */,
 				34E3F26F0E208177EDF9BFDB /* WorkQueue.swift */,
 			);
 			path = Library;
@@ -190,6 +211,7 @@
 				8754692A176454EAB91EB9D3 /* FolderPickerView.swift */,
 				FE6E58B666A9B0DB66397083 /* GoogleAuthService.swift */,
 				1B74F9D0C81BA83D06715E60 /* GoogleDriveService.swift */,
+				0C1DCE38CE35A63ABCADB561 /* GoogleSignInClient.swift */,
 				7941A6307429760C4722A3FD /* SignInView.swift */,
 			);
 			path = Drive;
@@ -200,9 +222,16 @@
 			children = (
 				F8A065B907BE9DB2DB6DFEB3 /* DriveAccessTests.swift */,
 				3A667480033CF225D144447C /* FilenameParsingTests.swift */,
+				34C23F2A58845213C56B8ED3 /* GoogleAuthTests.swift */,
 				BF933403ED13C25134E76E27 /* LibraryFilterSortTests.swift */,
 				725B62429F75265BD600E121 /* LibrarySyncTests.swift */,
+				71122C4BD4C01AA5936AD7C4 /* LocalBookFileTests.swift */,
+				3A68CF5BB6692EA81B3EE2CC /* LocalMediaServer.swift */,
+				78453D541757723F693437A7 /* PlayerPositionTests.swift */,
 				F9C93B8F5DD0186A264C3596 /* ProgressExporterTests.swift */,
+				E3D3FD185D560EC9D5F843B3 /* RemovedBookArchiveTests.swift */,
+				F2EA7EBDEB5E623B9BFFE946 /* StreamRecoveryTests.swift */,
+				D77F933118D02098C061A6DE /* TestAudio.swift */,
 				66357473418228A76862DD14 /* TestStore.swift */,
 				82DEB26A5119E9A4262B0EDD /* WorkQueueTests.swift */,
 			);
@@ -308,6 +337,7 @@
 			isa = PBXGroup;
 			children = (
 				4C0FF3D45535667C041E8A41 /* DownloadManager.swift */,
+				1B7FBBF8616F4AEF1AA91F08 /* LocalBookFile.swift */,
 			);
 			path = Downloads;
 			sourceTree = "<group>";
@@ -457,16 +487,19 @@
 				6FD5E26F6E501CA4F17EEFDE /* CoverArtService.swift in Sources */,
 				46699EFA06CE33285A70092D /* CoverImageCache.swift in Sources */,
 				897A7A790341A5124AE7D774 /* DownloadManager.swift in Sources */,
+				CDFCEF6D28F43290CEA10C37 /* LocalBookFile.swift in Sources */,
 				2E18B0C31367ED06BFF36611 /* DriveCredential.swift in Sources */,
 				2C69EB56D73C0A6D0C4E99D8 /* FolderPickerView.swift in Sources */,
 				EBA753CB4451FCBF59E8682E /* GenreBrowseSheet.swift in Sources */,
 				EC30B70471EA7F161A06A6B6 /* GenreCardView.swift in Sources */,
 				F4ED54E4704BD0C59D45CD82 /* GoogleAuthService.swift in Sources */,
 				BF7B194EA5402699884B1DB4 /* GoogleDriveService.swift in Sources */,
+				117D1EB0E4A3D13763356C07 /* GoogleSignInClient.swift in Sources */,
 				0620C85B2E62483BA61CDFC4 /* Library+Extensions.swift in Sources */,
 				646B6A46EDD3ECB0DCC3565D /* LibrarySync.swift in Sources */,
 				01FD45F31A8B0B67DFBAADF4 /* LibraryView.swift in Sources */,
 				3960F5185972538BE3276F94 /* LibraryViewModel.swift in Sources */,
+				ED41388982FC5A454EEB3449 /* RemovedBookArchive.swift in Sources */,
 				84723F62A33DB0FC847E6877 /* MetadataExtractor.swift in Sources */,
 				44CF24D61D35C96A1DFD2AF8 /* NowPlayingBar.swift in Sources */,
 				D86AAE7CAF34158CDA27039A /* PersistenceController.swift in Sources */,
@@ -490,9 +523,16 @@
 			files = (
 				76547086D271439012A7057E /* DriveAccessTests.swift in Sources */,
 				32866B586E7D830A07FB46DB /* FilenameParsingTests.swift in Sources */,
+				5829A70F946F0ACAF8543EA4 /* GoogleAuthTests.swift in Sources */,
 				C6719D04D5B5712DA562C660 /* LibraryFilterSortTests.swift in Sources */,
 				A7FDEC1656BEEF201EBECE56 /* LibrarySyncTests.swift in Sources */,
+				D1BE18B1BE42DC356D1262AB /* LocalBookFileTests.swift in Sources */,
+				52A4EF74319632968960C7FA /* LocalMediaServer.swift in Sources */,
+				A7937D3BB44364B2E2E6ABE3 /* PlayerPositionTests.swift in Sources */,
 				3C41786B8440B8E65D840647 /* ProgressExporterTests.swift in Sources */,
+				CA94DE17D85E3730DFB5C42F /* RemovedBookArchiveTests.swift in Sources */,
+				CD32B298A4A822BCC69DA1DE /* StreamRecoveryTests.swift in Sources */,
+				03405C471AE80E9FE26CF67C /* TestAudio.swift in Sources */,
 				3A06F0906A614C84CA949697 /* TestStore.swift in Sources */,
 				66F4F541C5AE04BDCAB0325C /* WorkQueueTests.swift in Sources */,
 			);

@@ -51,10 +51,13 @@ class DownloadManager: NSObject, ObservableObject {
         reconnectToExistingTasks()
     }
 
+    /// Where the downloads folder is; tests use a temporary directory
+    nonisolated(unsafe) static var storageDirectory =
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+
     /// The local directory where audiobooks are stored
     nonisolated static var audiobooksDirectory: URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("Audiobooks")
+        let dir = storageDirectory.appendingPathComponent("Audiobooks")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -99,12 +102,6 @@ class DownloadManager: NSObject, ObservableObject {
         tasks.values.contains(driveFileId)
     }
 
-    /// Deletes a downloaded audiobook file
-    static func deleteLocalFile(fileName: String) {
-        let path = audiobooksDirectory.appendingPathComponent(fileName)
-        try? FileManager.default.removeItem(at: path)
-    }
-
     /// Total size of all downloaded audiobooks
     static func totalDownloadedSize() -> Int64 {
         let dir = audiobooksDirectory
@@ -120,6 +117,12 @@ class DownloadManager: NSObject, ObservableObject {
         return total
     }
 
+    /// Splits a task description into Drive file ID and file name
+    private nonisolated static func parseTaskDescription(_ description: String) -> (driveFileId: String, fileName: String)? {
+        guard let separator = description.range(of: ":::") else { return nil }
+        return (String(description[..<separator.lowerBound]), String(description[separator.upperBound...]))
+    }
+
     // MARK: - Reconnect to Background Tasks
 
     /// Called on init — reconnects to any in-progress background download tasks
@@ -130,11 +133,7 @@ class DownloadManager: NSObject, ObservableObject {
                 guard let self = self else { return }
                 for task in existingTasks {
                     guard let description = task.taskDescription else { continue }
-                    let parts = description.components(separatedBy: ":::")
-                    guard parts.count == 2 else { continue }
-
-                    let driveFileId = parts[0]
-                    let fileName = parts[1]
+                    guard let (driveFileId, fileName) = Self.parseTaskDescription(description) else { continue }
 
                     self.tasks[task.taskIdentifier] = driveFileId
                     self.fileNames[driveFileId] = fileName
@@ -158,12 +157,8 @@ extension DownloadManager: URLSessionDownloadDelegate {
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         // Parse driveFileId and fileName from taskDescription
-        guard let description = downloadTask.taskDescription else { return }
-        let parts = description.components(separatedBy: ":::")
-        guard parts.count == 2 else { return }
-
-        let driveFileId = parts[0]
-        let fileName = parts[1]
+        guard let description = downloadTask.taskDescription,
+              let (driveFileId, fileName) = Self.parseTaskDescription(description) else { return }
 
         // Validate the HTTP response — Google Drive returns 401/403 JSON errors
         // that URLSession treats as successful downloads
@@ -199,7 +194,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
         }
 
         // Move file to permanent location (must happen synchronously before this method returns)
-        let destination = Self.audiobooksDirectory.appendingPathComponent(fileName)
+        let destination = LocalBookFile.url(driveFileId: driveFileId, fileName: fileName)
         try? FileManager.default.removeItem(at: destination)
 
         do {

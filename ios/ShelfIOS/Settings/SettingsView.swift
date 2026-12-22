@@ -306,7 +306,7 @@ struct SettingsView: View {
     }
 
     private func clearAllDownloads() {
-        for book in libraryVM.books { libraryVM.deleteDownload(for: book) }
+        libraryVM.deleteAllDownloads()
         updateSizes()
     }
 

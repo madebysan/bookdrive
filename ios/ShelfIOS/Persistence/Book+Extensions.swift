@@ -139,9 +139,8 @@ extension Book {
 
     /// The local file URL where this book is stored after download
     var localFileURL: URL? {
-        guard let name = filePath else { return nil }
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return dir.appendingPathComponent("Audiobooks").appendingPathComponent(name)
+        guard let driveFileId, !driveFileId.isEmpty else { return nil }
+        return LocalBookFile.url(driveFileId: driveFileId, fileName: filePath ?? "")
     }
 
     /// True if playback would stream from Drive (not downloaded locally)

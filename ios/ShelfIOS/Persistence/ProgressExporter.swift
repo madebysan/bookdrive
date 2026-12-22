@@ -13,6 +13,8 @@ struct ProgressExporter {
     }
 
     struct BookProgress: Codable {
+        /// Left out of the file when the book has none; files made before it existed don't have it
+        var driveFileId: String?
         let filePath: String
         let playbackPosition: Double
         let lastPlayedDate: Date?
@@ -20,7 +22,7 @@ struct ProgressExporter {
         let bookmarks: [BookmarkData]
     }
 
-    struct BookmarkData: Codable {
+    struct BookmarkData: Codable, Equatable {
         let timestamp: Double
         let name: String
         let note: String?
@@ -42,24 +44,13 @@ struct ProgressExporter {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
 
         let bookEntries: [BookProgress] = books.map { book in
-            let bookmarkSet = book.bookmarks as? Set<Bookmark> ?? []
-            let bookmarkEntries: [BookmarkData] = bookmarkSet
-                .sorted { $0.timestamp < $1.timestamp }
-                .map { bm in
-                    BookmarkData(
-                        timestamp: bm.timestamp,
-                        name: bm.name ?? "Bookmark",
-                        note: bm.note,
-                        createdDate: bm.createdDate ?? Date()
-                    )
-                }
-
-            return BookProgress(
+            BookProgress(
+                driveFileId: book.driveFileId,
                 filePath: book.filePath ?? "",
                 playbackPosition: book.playbackPosition,
                 lastPlayedDate: book.lastPlayedDate,
                 isCompleted: book.isCompleted,
-                bookmarks: bookmarkEntries
+                bookmarks: bookmarkData(for: book)
             )
         }
 
@@ -72,9 +63,25 @@ struct ProgressExporter {
         return try? encoder.encode(exportData)
     }
 
+    /// A book's bookmarks in playback order
+    static func bookmarkData(for book: Book) -> [BookmarkData] {
+        let bookmarkSet = book.bookmarks as? Set<Bookmark> ?? []
+        return bookmarkSet
+            .sorted { $0.timestamp < $1.timestamp }
+            .map { bm in
+                BookmarkData(
+                    timestamp: bm.timestamp,
+                    name: bm.name ?? "Bookmark",
+                    note: bm.note,
+                    createdDate: bm.createdDate ?? Date()
+                )
+            }
+    }
+
     // MARK: - Import
 
-    /// Imports progress data from JSON, matching books by filePath
+    /// Imports progress data from JSON. Books are matched by Drive file ID, then by filePath
+    /// when that name belongs to exactly one entry in the file and one Drive file in the store.
     static func importProgress(from data: Data, context: NSManagedObjectContext) -> ImportResult? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -86,19 +93,14 @@ struct ProgressExporter {
         let request: NSFetchRequest<Book> = Book.fetchRequest()
         guard let existingBooks = try? context.fetch(request) else { return nil }
 
-        var booksByPath: [String: Book] = [:]
-        for book in existingBooks {
-            if let path = book.filePath {
-                booksByPath[path] = book
-            }
-        }
+        let matches = matchBooks(existingBooks, to: importData.books)
 
         var booksUpdated = 0
         var bookmarksCreated = 0
         var booksNotFound = 0
 
-        for entry in importData.books {
-            guard let book = booksByPath[entry.filePath] else {
+        for (entry, book) in zip(importData.books, matches) {
+            guard let book else {
                 booksNotFound += 1
                 continue
             }
@@ -113,13 +115,7 @@ struct ProgressExporter {
 
             for bmEntry in entry.bookmarks {
                 if !existingTimestamps.contains(bmEntry.timestamp) {
-                    let bookmark = Bookmark(context: context)
-                    bookmark.id = UUID()
-                    bookmark.timestamp = bmEntry.timestamp
-                    bookmark.name = bmEntry.name
-                    bookmark.note = bmEntry.note
-                    bookmark.createdDate = bmEntry.createdDate
-                    bookmark.book = book
+                    insertBookmark(bmEntry, for: book, in: context)
                     bookmarksCreated += 1
                 }
             }
@@ -134,5 +130,36 @@ struct ProgressExporter {
             bookmarksCreated: bookmarksCreated,
             booksNotFound: booksNotFound
         )
+    }
+
+    static func insertBookmark(_ data: BookmarkData, for book: Book, in context: NSManagedObjectContext) {
+        let bookmark = Bookmark(context: context)
+        bookmark.id = UUID()
+        bookmark.timestamp = data.timestamp
+        bookmark.name = data.name
+        bookmark.note = data.note
+        bookmark.createdDate = data.createdDate
+        bookmark.book = book
+    }
+
+    /// The book each entry belongs to, in entry order; nil when there is none or it is unclear
+    private static func matchBooks(_ books: [Book], to entries: [BookProgress]) -> [Book?] {
+        var booksByDriveId: [String: Book] = [:]
+        for book in books {
+            if let driveId = book.driveFileId { booksByDriveId[driveId] = book }
+        }
+        var matches = entries.map { entry in entry.driveFileId.flatMap { booksByDriveId[$0] } }
+
+        let matchedDriveIds = Set(matches.compactMap { $0?.driveFileId })
+        let booksByPath = Dictionary(grouping: books) { $0.filePath ?? "" }
+        let entriesByPath = Dictionary(grouping: entries.indices) { entries[$0].filePath }
+
+        for (path, indices) in entriesByPath where indices.count == 1 && matches[indices[0]] == nil {
+            let candidates = booksByPath[path] ?? []
+            // The same Drive file can be in two libraries; that is still one book
+            let driveFiles = Set(candidates.map { $0.driveFileId ?? $0.objectID.uriRepresentation().absoluteString })
+            if driveFiles.count == 1, driveFiles.isDisjoint(with: matchedDriveIds) { matches[indices[0]] = candidates.last }
+        }
+        return matches
     }
 }
