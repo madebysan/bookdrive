@@ -2,8 +2,8 @@ import CoreData
 
 /// Reconciles a Drive listing with the books stored for one library.
 ///
-/// Pure data work: no network, no UI state, no saving. `LibraryViewModel.performSync`
-/// lists Drive, calls `reconcile`, saves, and then starts enrichment. Keeping the diff
+/// Pure data work: no network, no UI state, no saving of the context.
+/// `LibraryViewModel.performSync` lists Drive, calls `reconcile`, saves, and then starts enrichment. Keeping the diff
 /// here means it can be exercised in tests with fixture `DriveItem`s.
 enum LibrarySync {
 
@@ -18,13 +18,18 @@ enum LibrarySync {
     /// already known, deletes books whose file is no longer listed, and fills in a
     /// parsed title and author for books that predate filename parsing.
     ///
+    /// The listening history of a deleted book is written to `archive` first, and put back
+    /// when its file is listed again. If it cannot be written, the book stays for now.
+    /// Call `archive.forgetRestored` once `context` is saved.
+    ///
     /// Scoped to `library`: books of other libraries are never touched. Downloaded
     /// files on disk are not removed here. Does not save `context`.
     @discardableResult
     static func reconcile(
         driveResults: [(file: DriveItem, subfolder: String?)],
         library: Library,
-        context: NSManagedObjectContext
+        context: NSManagedObjectContext,
+        archive: RemovedBookArchive = .shared
     ) -> Outcome {
         // Fetch existing books scoped to THIS library only
         let request: NSFetchRequest<Book> = Book.fetchRequest()
@@ -39,13 +44,16 @@ enum LibrarySync {
 
         // Add new files, update existing
         var seenIds = Set<String>()
+        var listedBooks: [RemovedBookArchive.ListedBook] = []
         var newBooks = 0
         for (file, subfolder) in driveResults {
             // Drive can list the same file twice when it has several parents
             guard !seenIds.contains(file.id) else { continue }
             seenIds.insert(file.id)
 
+            let listedBook: Book
             if let existing = booksByDriveId[file.id] {
+                listedBook = existing
                 // Update file size if it changed
                 if let size = file.size, existing.fileSize != size {
                     existing.fileSize = size
@@ -74,17 +82,22 @@ enum LibrarySync {
                 book.author = parsed.author
                 book.metadataLoaded = true
                 newBooks += 1
+                listedBook = book
             }
+            listedBooks.append(.init(book: listedBook, driveFileId: file.id, fileName: file.name, folderPath: file.folderPath, parentId: file.parentId))
         }
 
         // Remove books that no longer exist in Drive (but keep downloaded files)
-        var removed = 0
-        for book in existingBooks {
-            if let driveId = book.driveFileId, !seenIds.contains(driveId) {
-                context.delete(book)
-                removed += 1
-            }
+        var missingBooks = existingBooks.filter { book in
+            book.driveFileId.map { !seenIds.contains($0) } ?? false
         }
+        do {
+            try archive.update(removed: missingBooks, listed: listedBooks, folderId: library.folderPath ?? "")
+        } catch {
+            print("[Shelf] Could not store the history of removed books: \(error.localizedDescription)")
+            missingBooks.removeAll { $0.hasListeningHistory }
+        }
+        for book in missingBooks { context.delete(book) }
 
         // Older books that never went through filename parsing
         for book in existingBooks where !book.metadataLoaded {
@@ -96,6 +109,6 @@ enum LibrarySync {
             book.metadataLoaded = true
         }
 
-        return Outcome(listed: driveResults.count, added: newBooks, removed: removed)
+        return Outcome(listed: driveResults.count, added: newBooks, removed: missingBooks.count)
     }
 }

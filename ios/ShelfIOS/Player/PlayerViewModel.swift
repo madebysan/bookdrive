@@ -22,7 +22,8 @@ class PlayerViewModel: ObservableObject {
 
     let audioService: AudioPlayerService
     private let driveService: GoogleDriveService
-    private var cancellables = Set<AnyCancellable>()
+    /// Prepares the last chosen book; a newer choice cancels it
+    private var openTask: Task<Void, Never>?
     /// Reference to the library for discover mode (set externally)
     weak var libraryVM: LibraryViewModel?
 
@@ -34,11 +35,9 @@ class PlayerViewModel: ObservableObject {
         // AudioPlayerService by the views that need it. Forwarding it here used to
         // redraw the entire library twice a second while anything was playing.
 
-        // Set up token-expiry retry handler
-        audioService.tokenExpiryRetryHandler = { [weak self] in
-            Task { @MainActor in
-                self?.retryWithFreshToken()
-            }
+        // Streams ask for a fresh token each time they are opened
+        audioService.credentialProvider = { [driveService] book in
+            await driveService.credential(for: book.library)
         }
     }
 
@@ -48,45 +47,36 @@ class PlayerViewModel: ObservableObject {
     /// Works for both downloaded (local) and non-downloaded (streaming) books.
     func openBook(_ book: Book) {
         // Exit discover mode if opening a book normally
-        if isDiscoverMode {
-            isDiscoverMode = false
-            audioService.skipPositionSave = false
-        }
+        isDiscoverMode = false
+        open(book, from: .savedPlace)
+    }
+
+    /// Shows the player for a book, loads its chapters and bookmarks, then plays it
+    private func open(_ book: Book, from start: AudioPlayerService.StartingPoint) {
+        let savesProgress = !isDiscoverMode
         currentBook = book
         showFullPlayer = true
 
-        Task {
-            // Credential for streaming (also used for remote chapter extraction)
-            let credential = await driveService.credential(for: book.library)
-
-            // Load chapters — from local file if downloaded, or remotely
-            if book.hasChapters {
-                if book.isDownloaded, let localURL = book.localFileURL {
-                    chapters = await MetadataExtractor.extractChapters(from: localURL)
-                } else if let driveId = book.driveFileId, let credential {
-                    chapters = await MetadataExtractor.extractRemoteChapters(driveFileId: driveId, credential: credential)
-                } else {
-                    chapters = []
-                }
-            } else {
-                chapters = []
-            }
-
+        openTask?.cancel()
+        audioService.cancelLoad()
+        openTask = Task {
+            let bookChapters = await loadChapters(for: book)
+            guard !Task.isCancelled else { return }
+            chapters = bookChapters
             loadBookmarks(for: book)
-            audioService.play(book: book, credential: credential)
+            audioService.play(book: book, from: start, savesProgress: savesProgress)
         }
     }
 
-    /// Retries playback with a refreshed token when streaming fails (token expiry)
-    private func retryWithFreshToken() {
-        guard let book = currentBook else { return }
-        Task {
-            guard let credential = await driveService.credential(for: book.library) else {
-                audioService.playbackError = "Could not refresh authentication. Please sign in again."
-                return
-            }
-            audioService.play(book: book, credential: credential)
+    /// Reads chapters from the local file if downloaded, or remotely
+    private func loadChapters(for book: Book) async -> [ChapterInfo] {
+        guard book.hasChapters else { return [] }
+        if !book.willStream, let localURL = book.localFileURL {
+            return await MetadataExtractor.extractChapters(from: localURL)
         }
+        guard let driveId = book.driveFileId,
+              let credential = await driveService.credential(for: book.library) else { return [] }
+        return await MetadataExtractor.extractRemoteChapters(driveFileId: driveId, credential: credential)
     }
 
     /// Current chapter name based on playback position
@@ -139,52 +129,14 @@ class PlayerViewModel: ObservableObject {
 
         let randomBook = eligible.randomElement()!
         isDiscoverMode = true
-        audioService.skipPositionSave = true
-        currentBook = randomBook
-        showFullPlayer = true
-
-        Task {
-            let credential = await driveService.credential(for: randomBook.library)
-
-            // Load chapters if available
-            if randomBook.hasChapters {
-                if randomBook.isDownloaded, let localURL = randomBook.localFileURL {
-                    chapters = await MetadataExtractor.extractChapters(from: localURL)
-                } else if let driveId = randomBook.driveFileId, let credential {
-                    chapters = await MetadataExtractor.extractRemoteChapters(driveFileId: driveId, credential: credential)
-                } else {
-                    chapters = []
-                }
-            } else {
-                chapters = []
-            }
-
-            loadBookmarks(for: randomBook)
-            audioService.play(book: randomBook, credential: credential)
-
-            // Seek to a random position between 10% and 80% of duration
-            if audioService.duration > 0 {
-                let minPos = audioService.duration * 0.1
-                let maxPos = audioService.duration * 0.8
-                let randomPos = Double.random(in: minPos...maxPos)
-                audioService.seek(to: randomPos)
-            } else {
-                // Wait briefly for duration to load, then seek
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                if audioService.duration > 0 {
-                    let minPos = audioService.duration * 0.1
-                    let maxPos = audioService.duration * 0.8
-                    let randomPos = Double.random(in: minPos...maxPos)
-                    audioService.seek(to: randomPos)
-                }
-            }
-        }
+        // Start at a random position between 10% and 80% of duration
+        open(randomBook, from: .fraction(.random(in: 0.1...0.8)))
     }
 
     /// Exit discover mode
     func exitDiscoverMode() {
         isDiscoverMode = false
-        audioService.skipPositionSave = false
+        openTask?.cancel()
         audioService.stop()
         showFullPlayer = false
         currentBook = nil

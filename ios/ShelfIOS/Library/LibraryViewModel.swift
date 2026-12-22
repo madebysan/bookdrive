@@ -134,6 +134,9 @@ class LibraryViewModel: ObservableObject {
         self.downloadManager = downloadManager
         self.context = PersistenceController.shared.container.viewContext
 
+        // Downloads made by older versions get their new names before anything can play them
+        LocalBookFile.adoptLegacyFiles(in: context)
+
         // Subscribe to background download completions
         downloadManager.downloadCompleted
             .receive(on: DispatchQueue.main)
@@ -346,6 +349,12 @@ class LibraryViewModel: ObservableObject {
 
             let outcome = LibrarySync.reconcile(driveResults: driveResults, library: library, context: context)
             PersistenceController.shared.save()
+            do {
+                try RemovedBookArchive.shared.forgetRestored(in: library, context: context)
+            } catch {
+                // The next sync tries again
+                print("[Shelf] Could not update the history of removed books: \(error.localizedDescription)")
+            }
             print("[Shelf] Sync: \(outcome.listed) files in Drive, \(outcome.added) new, \(outcome.removed) removed, listed in \(String(format: "%.1f", listingSeconds))s")
 
             // The user may have switched libraries while Drive was being listed.
@@ -460,13 +469,17 @@ class LibraryViewModel: ObservableObject {
 
     /// Deletes the local file for a book but keeps metadata intact
     func deleteDownload(for book: Book) {
-        if let fileName = book.filePath {
-            DownloadManager.deleteLocalFile(fileName: fileName)
-        }
+        LocalBookFile.delete(for: book)
         book.isDownloaded = false
         // Keep metadata (title, author, cover, duration) — it was fetched remotely
         PersistenceController.shared.save()
         objectWillChange.send()
+    }
+
+    /// Deletes the local files of every book in the current library, and files no book uses
+    func deleteAllDownloads() {
+        for book in books { deleteDownload(for: book) }
+        LocalBookFile.deleteUnusedFiles(clearing: books, in: context)
     }
 
     /// Clears all cached metadata (covers, titles, authors, etc.) from Core Data.

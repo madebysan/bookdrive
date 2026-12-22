@@ -59,6 +59,7 @@ struct RootView: View {
             setupServices()
             // Small delay to let Google Sign-In restore session
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                auth.acceptSavedSignInWhileRestoring()
                 appVM.updateState(isSignedIn: auth.isSignedIn)
             }
         }

@@ -14,7 +14,7 @@ final class ProgressExporterTests: XCTestCase {
     }
 
     private func exportFixture() -> Data {
-        let played = TestStore.makeBook(in: context, fileName: "Dune.m4b", playbackPosition: 1234.5, lastPlayedDate: Date(timeIntervalSince1970: 1_700_000_000))
+        let played = TestStore.makeBook(in: context, driveFileId: "dune", fileName: "Dune.m4b", playbackPosition: 1234.5, lastPlayedDate: Date(timeIntervalSince1970: 1_700_000_000))
         let bookmark = Bookmark(context: context)
         bookmark.id = UUID()
         bookmark.timestamp = 600
@@ -41,7 +41,10 @@ final class ProgressExporterTests: XCTestCase {
         let books = try XCTUnwrap(root["books"] as? [[String: Any]])
         XCTAssertEqual(books.count, 2)
         let dune = try XCTUnwrap(books.first { $0["filePath"] as? String == "Dune.m4b" })
-        XCTAssertEqual(Set(dune.keys), ["bookmarks", "filePath", "isCompleted", "lastPlayedDate", "playbackPosition"])
+        XCTAssertEqual(Set(dune.keys), ["bookmarks", "driveFileId", "filePath", "isCompleted", "lastPlayedDate", "playbackPosition"])
+        XCTAssertEqual(dune["driveFileId"] as? String, "dune")
+        let hobbit = try XCTUnwrap(books.first { $0["filePath"] as? String == "Hobbit.mp3" })
+        XCTAssertNil(hobbit["driveFileId"], "left out when there is none")
         XCTAssertEqual(dune["playbackPosition"] as? Double, 1234.5)
         XCTAssertEqual(dune["isCompleted"] as? Bool, false)
         XCTAssertEqual(dune["lastPlayedDate"] as? String, "2023-11-14T22:13:20Z")
@@ -91,6 +94,74 @@ final class ProgressExporterTests: XCTestCase {
         XCTAssertEqual(second.bookmarksCreated, 0)
         XCTAssertEqual(second.booksUpdated, 1)
         XCTAssertEqual(second.booksNotFound, 1)
+    }
+
+    func testBooksWithTheSameFileNameGetTheirOwnProgress() throws {
+        let dune = TestStore.makeBook(in: context, driveFileId: "dune", fileName: "Part 01.mp3", playbackPosition: 100)
+        let hobbit = TestStore.makeBook(in: context, driveFileId: "hobbit", fileName: "Part 01.mp3", playbackPosition: 200)
+        let data = try XCTUnwrap(ProgressExporter.exportProgress(books: [dune, hobbit]))
+
+        let target = TestStore.makeContext()
+        let newHobbit = TestStore.makeBook(in: target, driveFileId: "hobbit", fileName: "Part 01.mp3")
+        let newDune = TestStore.makeBook(in: target, driveFileId: "dune", fileName: "Part 01.mp3")
+        let result = try XCTUnwrap(ProgressExporter.importProgress(from: data, context: target))
+
+        XCTAssertEqual(result.booksUpdated, 2)
+        XCTAssertEqual(newDune.playbackPosition, 100)
+        XCTAssertEqual(newHobbit.playbackPosition, 200)
+    }
+
+    func testANameIsOnlyUsedWhenNoOtherBookEverHadIt() throws {
+        let dune = TestStore.makeBook(in: context, driveFileId: "dune", fileName: "Part 01.mp3", playbackPosition: 100)
+        let hobbit = TestStore.makeBook(in: context, driveFileId: "hobbit", fileName: "Part 01.mp3", playbackPosition: 200)
+        let emma = TestStore.makeBook(in: context, driveFileId: "emma", fileName: "Emma.m4b", playbackPosition: 500)
+        let data = try XCTUnwrap(ProgressExporter.exportProgress(books: [dune, hobbit, emma]))
+
+        // The Hobbit made way for another book, and Emma for a better copy
+        let target = TestStore.makeContext()
+        let sameDune = TestStore.makeBook(in: target, driveFileId: "dune", fileName: "Part 01.mp3")
+        let other = TestStore.makeBook(in: target, driveFileId: "other", fileName: "Part 01.mp3", playbackPosition: 7_000)
+        let newEmma = TestStore.makeBook(in: target, driveFileId: "new-emma", fileName: "Emma.m4b")
+        let result = try XCTUnwrap(ProgressExporter.importProgress(from: data, context: target))
+
+        XCTAssertEqual(result.booksNotFound, 1)
+        XCTAssertEqual(sameDune.playbackPosition, 100)
+        XCTAssertEqual(other.playbackPosition, 7_000)
+        XCTAssertEqual(newEmma.playbackPosition, 500)
+    }
+
+    func testANameSharedInTheLibraryIsNotUsed() throws {
+        let data = Data("""
+        {"version":"1.0","exportDate":"2026-01-01T00:00:00Z","books":[
+          {"driveFileId":"dune","filePath":"Dune.mp3","playbackPosition":100,"isCompleted":false,"bookmarks":[]},
+          {"driveFileId":"hobbit","filePath":"Part 01.mp3","playbackPosition":200,"isCompleted":false,"bookmarks":[]}]}
+        """.utf8)
+        // Dune was renamed and added again under a name that another book has too
+        let dune = TestStore.makeBook(in: context, driveFileId: "dune", fileName: "Part 01.mp3")
+        let emma = TestStore.makeBook(in: context, driveFileId: "emma", fileName: "Part 01.mp3", playbackPosition: 7_000)
+
+        _ = try XCTUnwrap(ProgressExporter.importProgress(from: data, context: context))
+
+        XCTAssertEqual(dune.playbackPosition, 100)
+        XCTAssertEqual(emma.playbackPosition, 7_000)
+    }
+
+    func testFileWithoutDriveIdsIsNotAppliedToASharedName() throws {
+        let data = Data("""
+        {"version":"1.0","exportDate":"2026-01-01T00:00:00Z","books":[
+          {"filePath":"Part 01.mp3","playbackPosition":100,"isCompleted":false,"bookmarks":[]},
+          {"filePath":"Dune.m4b","playbackPosition":300,"isCompleted":false,"bookmarks":[]}]}
+        """.utf8)
+        let one = TestStore.makeBook(in: context, driveFileId: "one", fileName: "Part 01.mp3", playbackPosition: 7)
+        let two = TestStore.makeBook(in: context, driveFileId: "two", fileName: "Part 01.mp3", playbackPosition: 8)
+        let dune = TestStore.makeBook(in: context, driveFileId: "three", fileName: "Dune.m4b")
+
+        let result = try XCTUnwrap(ProgressExporter.importProgress(from: data, context: context))
+
+        XCTAssertEqual(result.booksNotFound, 1)
+        XCTAssertEqual(one.playbackPosition, 7)
+        XCTAssertEqual(two.playbackPosition, 8)
+        XCTAssertEqual(dune.playbackPosition, 300)
     }
 
     func testMalformedDataIsRejected() {

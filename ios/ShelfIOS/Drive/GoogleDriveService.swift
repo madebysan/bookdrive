@@ -7,6 +7,10 @@ struct DriveItem: Identifiable, Equatable {
     let mimeType: String
     let size: Int64?        // nil for folders
     let modifiedTime: Date?
+    /// Names of the folders from the library's folder down to this file, set by the recursive listing
+    var folderPath: [String]?
+    /// Drive ID of the folder this file is in, set by the recursive listing
+    var parentId: String?
 
     var isFolder: Bool { mimeType == "application/vnd.google-apps.folder" }
     var isMediaFile: Bool {
@@ -91,7 +95,12 @@ class GoogleDriveService {
         async let rootFilesRequest = listMediaFiles(in: folderId, credential: credential)
         async let subfoldersRequest = listFolders(in: folderId, credential: credential)
 
-        var results: [(file: DriveItem, subfolder: String?)] = try await rootFilesRequest.map { ($0, nil) }
+        var results: [(file: DriveItem, subfolder: String?)] = try await rootFilesRequest.map { file in
+            var file = file
+            file.folderPath = []
+            file.parentId = folderId
+            return (file, nil)
+        }
         let subfolders = try await subfoldersRequest
         guard !subfolders.isEmpty else { return results }
 
@@ -107,7 +116,11 @@ class GoogleDriveService {
                     let subFiles = try await self.listMediaFilesRecursive(in: folder.id, credential: credential)
                     // Use this folder's name if the file came from the immediate subfolder,
                     // otherwise preserve the deeper subfolder name
-                    return subFiles.map { ($0.file, $0.subfolder ?? folder.name) }
+                    return subFiles.map { found in
+                        var file = found.file
+                        file.folderPath = [folder.name] + (file.folderPath ?? [])
+                        return (file, found.subfolder ?? folder.name)
+                    }
                 }
             }
 
@@ -190,6 +203,22 @@ class GoogleDriveService {
         }
 
         return nil  // No redirect or failed — caller falls back to auth headers
+    }
+
+    /// Whether the server refuses to serve a stream that was opened earlier, which happens
+    /// when its token or signed URL has expired. Reads one byte. An unreachable server is
+    /// not a refusal.
+    static func isStreamRefused(url: URL, driveFileId: String, credential: DriveCredential) async -> Bool {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        // Signed URLs carry their own permission
+        if url == credential.mediaURL(for: driveFileId) {
+            credential.apply(to: &request)
+        }
+        guard let (bytes, response) = try? await apiSession.bytes(for: request) else { return false }
+        bytes.task.cancel()
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { return false }
+        return [401, 403, 410].contains(status)
     }
 
     // MARK: - Private
