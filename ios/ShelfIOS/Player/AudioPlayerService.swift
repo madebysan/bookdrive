@@ -180,7 +180,7 @@ class AudioPlayerService: ObservableObject {
     /// Loads the book's audio, moves to the starting place, then plays. A newer load cancels
     /// the task, so it has to be checked after every `await`, before touching player or book.
     private func performLoad(_ book: Book, from start: StartingPoint, isRecovery: Bool, onlyIfPlaying: Bool) async {
-        let wasLocal = book.isDownloaded
+        let wasLocal = !book.willStream
 
         // Determine the playback source
         var item: AVPlayerItem
@@ -204,15 +204,14 @@ class AudioPlayerService: ObservableObject {
         } catch {
             guard !Task.isCancelled else { return }
             // If this was a local file that failed, it may be corrupt (e.g. a JSON error
-            // response saved by a broken download). Clear the download flag, delete the
-            // corrupt file, and fall back to streaming.
+            // response saved by a broken download). Delete the corrupt file and fall back
+            // to streaming.
             guard wasLocal, let localURL = book.localFileURL else {
                 failLoad(Self.friendlyPlaybackError(error))
                 return
             }
-            book.isDownloaded = false
-            PersistenceController.shared.save()
             try? FileManager.default.removeItem(at: localURL)
+            LocalBookFile.filesChanged()
 
             let opened = await openStream(for: book)
             guard !Task.isCancelled else { return }

@@ -42,9 +42,16 @@ final class LibraryFilterSortTests: XCTestCase {
         XCTAssertEqual(run([started, finished, untouched], filter: .notStarted), ["Untouched"])
     }
 
-    func testStarredDownloadedAndQuickListens() {
+    func testStarredDownloadedAndQuickListens() throws {
+        let realStorage = DownloadManager.storageDirectory
+        DownloadManager.storageDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: DownloadManager.storageDirectory)
+            DownloadManager.storageDirectory = realStorage
+        }
         let starred = TestStore.makeBook(in: context, title: "Starred", isStarred: true)
-        let downloaded = TestStore.makeBook(in: context, title: "Downloaded", isDownloaded: true)
+        let downloaded = TestStore.makeBook(in: context, driveFileId: "downloaded-id", title: "Downloaded")
+        try Data([1]).write(to: XCTUnwrap(downloaded.localFileURL))
         let short = TestStore.makeBook(in: context, title: "Short", duration: 2 * 3600)
         let long = TestStore.makeBook(in: context, title: "Long", duration: 9 * 3600)
         let unknown = TestStore.makeBook(in: context, title: "Unknown", duration: 0)

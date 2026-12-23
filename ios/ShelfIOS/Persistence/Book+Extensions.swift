@@ -143,13 +143,15 @@ extension Book {
         return LocalBookFile.url(driveFileId: driveFileId, fileName: filePath ?? "")
     }
 
+    /// True if this book is downloaded on this device. `isDownloaded` cannot tell: it syncs
+    /// through iCloud, but the files do not. Earlier versions rely on that mark for their own
+    /// files, so it is left as they set it.
+    var isOnDevice: Bool { LocalBookFile.isOnDevice(self) }
+
     /// True if playback would stream from Drive (not downloaded locally)
     var willStream: Bool {
-        if isDownloaded, let localURL = localFileURL,
-           FileManager.default.fileExists(atPath: localURL.path) {
-            return false
-        }
-        return true
+        guard let localURL = localFileURL else { return true }
+        return !FileManager.default.fileExists(atPath: localURL.path)
     }
 
     // MARK: - Helpers

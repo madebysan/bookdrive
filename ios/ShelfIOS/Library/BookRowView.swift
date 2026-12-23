@@ -122,7 +122,7 @@ struct BookRowView: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // Download for offline (only for non-downloaded books)
-            if !book.isDownloaded {
+            if !book.isOnDevice {
                 Button {
                     Haptics.medium()
                     libraryVM.downloadBook(book)
@@ -205,7 +205,7 @@ private struct BookRowStatusIndicator: View {
                 Image(systemName: "speaker.wave.2.fill")
                     .foregroundColor(AppColors.accent)
                     .font(.body)
-            } else if book.isDownloaded {
+            } else if book.isOnDevice {
                 // Downloaded — show checkmark
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(AppColors.downloaded)
@@ -213,6 +213,6 @@ private struct BookRowStatusIndicator: View {
             }
             // Non-downloaded books show nothing — they stream on tap
         }
-        .animation(AppAnimation.statusChange, value: book.isDownloaded)
+        .animation(AppAnimation.statusChange, value: book.isOnDevice)
     }
 }

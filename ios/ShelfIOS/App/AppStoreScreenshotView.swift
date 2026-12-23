@@ -70,6 +70,9 @@ private struct ScreenshotServices {
     init(mode: AppStoreScreenshotMode, auth: GoogleAuthService, appVM: AppViewModel, audioService: AudioPlayerService) {
         UserDefaults.standard.set(mode != .list, forKey: "libraryLayoutIsGrid")
 
+        // The demo downloads are empty files, kept apart from real ones
+        DownloadManager.storageDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("Screenshots")
+
         let drive = GoogleDriveService(auth: auth)
         downloads = DownloadManager(driveService: drive)
         library = LibraryViewModel(driveService: drive, downloadManager: downloads)
@@ -158,10 +161,10 @@ private enum DemoLibrary {
             book.duration = item.hours * 3600
             book.playbackPosition = item.completed ? book.duration : item.progress * book.duration
             book.isCompleted = item.completed
-            book.isDownloaded = item.downloaded
             book.isStarred = item.starred
             book.filePath = "\(item.author) - \(item.title).m4b"
             book.driveFileId = "demo-\(index)"
+            if item.downloaded, let file = book.localFileURL { try? Data().write(to: file) }
             book.fileSize = Int64(item.hours * 3600 * 8_000)  // about 64 kbps
             book.addedDate = reference.addingTimeInterval(Double(-index) * 86_400)
             book.lastPlayedDate = item.progress > 0 ? reference.addingTimeInterval(-3_600) : nil
@@ -172,6 +175,7 @@ private enum DemoLibrary {
             book.coverArtData = cover(for: item)
             if index == 0 { nowPlaying = book }
         }
+        LocalBookFile.filesChanged()
         try? context.save()
         return (library, nowPlaying!)
     }
