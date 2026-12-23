@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CoreData
 import Foundation
 
@@ -29,18 +30,50 @@ enum LocalBookFile {
         return isPlain && ext.count <= 8 ? ext : ""
     }
 
+    // MARK: - What is on this device
+
+    /// Sends when files were added or removed
+    static let changes = PassthroughSubject<Void, Never>()
+
+    /// Names of the files on this device by Drive file ID. Read from disk once after each
+    /// change, so that lists can ask about every book. Only used on the main thread.
+    private nonisolated(unsafe) static var storedNames: [String: Set<String>]?
+
+    /// Whether this book's download is on this device
+    static func isOnDevice(_ book: Book) -> Bool {
+        guard let driveId = book.driveFileId, !driveId.isEmpty else { return false }
+        let stored = storedNames ?? readStoredNames()
+        return stored[driveId]?.contains(name(driveFileId: driveId, fileName: book.filePath ?? "")) ?? false
+    }
+
+    /// Call after adding or removing files
+    static func filesChanged() {
+        storedNames = nil
+        changes.send()
+    }
+
+    private static func readStoredNames() -> [String: Set<String>] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: DownloadManager.audiobooksDirectory.path)) ?? []
+        let stored = Dictionary(grouping: names, by: driveFileId(inName:)).mapValues { Set($0) }
+        storedNames = stored
+        return stored
+    }
+
+    /// The Drive file ID in a file name made by `name`
+    private static func driveFileId(inName name: String) -> String {
+        let base = String(name.prefix { $0 != "." })
+        return base.removingPercentEncoding ?? base
+    }
+
     // MARK: - Deleting
 
-    /// Deletes a book's downloaded file, unless the same Drive file is also marked as
-    /// downloaded in another library.
+    /// Deletes a book's downloaded file. A Drive file that is in two libraries is stored once,
+    /// so it is then no longer downloaded in the other library either.
     static func delete(for book: Book) {
-        guard let driveId = book.driveFileId, let url = book.localFileURL else { return }
-        if let context = book.managedObjectContext {
-            let request: NSFetchRequest<Book> = Book.fetchRequest()
-            request.predicate = NSPredicate(format: "driveFileId == %@ AND isDownloaded == YES AND SELF != %@", driveId, book)
-            if let others = try? context.count(for: request), others > 0 { return }
-        }
+        guard let url = book.localFileURL else { return }
+        // Also when the file is already gone, so the book does not keep its tick
         try? FileManager.default.removeItem(at: url)
+        filesChanged()
     }
 
     /// Deletes files that no book uses, such as the old copy of a file that was replaced in
@@ -57,6 +90,7 @@ enum LocalBookFile {
         for name in names where !usedNames.contains(name) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
         }
+        filesChanged()
     }
 
     // MARK: - Files from versions that used the Drive file name
@@ -66,38 +100,35 @@ enum LocalBookFile {
     /// When several books share the old name, the file goes to the one book whose size in
     /// Drive matches it. If that does not single out a book, or the file is clearly another
     /// recording than the only book with its name, nobody gets it: it stays on disk, because
-    /// it is not known whose it is. Books that lose out are no longer marked as downloaded and
-    /// stream instead. Does nothing once every file is renamed.
+    /// it is not known whose it is, and is not looked at again. When one of its books leaves
+    /// Drive, the one that is left could otherwise be taken for the owner. The same goes for a
+    /// file whose book has a newer download.
     ///
-    /// The marks sync between devices, the files do not. A file stays as it is when none of
-    /// its books is marked, because the user may have removed the download on another device.
+    /// Earlier versions set `isDownloaded`. A file stays as it is when none of its books is
+    /// marked, because the user may have removed the download on another device. The marks sync
+    /// between devices, the files do not, so nothing is changed in them here.
     static func adoptLegacyFiles(in context: NSManagedObjectContext) {
         let fileManager = FileManager.default
         for (url, sharers) in legacyFiles(in: context) where sharers.contains(where: \.isDownloaded) {
             let owners = owners(of: url, among: sharers)
-            let markedOwner = owners.first(where: \.isDownloaded)
-            if let owner = markedOwner ?? owners.first, let destination = owner.localFileURL,
-               !fileManager.fileExists(atPath: destination.path) {
-                do {
-                    try fileManager.moveItem(at: url, to: destination)
-                } catch {
-                    print("[Shelf] Could not rename download: \(error.localizedDescription)")
-                    continue
-                }
-                owner.isDownloaded = true
+            guard let owner = owners.first(where: \.isDownloaded) ?? owners.first,
+                  let destination = owner.localFileURL, !fileManager.fileExists(atPath: destination.path) else {
+                unclaimedNames.append(url.lastPathComponent)
+                continue
             }
-            // Another device already sorted these books out; the marks that are left are for its files
-            if markedOwner == nil, !owners.isEmpty { continue }
-            for book in sharers where book.isDownloaded && book.willStream {
-                book.isDownloaded = false
+            do {
+                try fileManager.moveItem(at: url, to: destination)
+            } catch {
+                print("[Shelf] Could not rename download: \(error.localizedDescription)")
             }
         }
-        guard context.hasChanges else { return }
-        do {
-            try context.save()
-        } catch {
-            print("Core Data save error: \(error.localizedDescription)")
-        }
+        filesChanged()
+    }
+
+    /// Names of old files on this device that belong to no book, or to one with a newer download
+    private static var unclaimedNames: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "unclaimedOldDownloads") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "unclaimedOldDownloads") }
     }
 
     /// Files whose name is the Drive file name of at least one book, with all those books
@@ -107,9 +138,10 @@ enum LocalBookFile {
 
         // Most launches end here: every file already has its new name
         let downloaded: NSFetchRequest<Book> = Book.fetchRequest()
-        downloaded.predicate = NSPredicate(format: "isDownloaded == YES")
-        let currentNames = Set(((try? context.fetch(downloaded)) ?? []).compactMap { $0.localFileURL?.lastPathComponent })
-        names.removeAll { currentNames.contains($0) }
+        downloaded.predicate = NSPredicate(format: "driveFileId IN %@", names.map(driveFileId(inName:)))
+        let settledNames = Set(((try? context.fetch(downloaded)) ?? []).compactMap { $0.localFileURL?.lastPathComponent })
+            .union(unclaimedNames)
+        names.removeAll { settledNames.contains($0) }
         guard !names.isEmpty else { return [] }
 
         // The file system treats both Unicode spellings of an accent as one name; the store does not

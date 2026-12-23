@@ -232,7 +232,7 @@ struct VideoPlayerView: View {
                         } label: {
                             Label("Cancel Download", systemImage: "xmark.circle")
                         }
-                    } else if book.isDownloaded {
+                    } else if book.isOnDevice {
                         Button(role: .destructive) {
                             libraryVM.deleteDownload(for: book)
                         } label: {
@@ -328,7 +328,7 @@ struct VideoPlayerView: View {
                 }
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
-            } else if book.isDownloaded {
+            } else if book.isOnDevice {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.caption2)

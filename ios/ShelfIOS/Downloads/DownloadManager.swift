@@ -53,7 +53,9 @@ class DownloadManager: NSObject, ObservableObject {
 
     /// Where the downloads folder is; tests use a temporary directory
     nonisolated(unsafe) static var storageDirectory =
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first! {
+        didSet { LocalBookFile.filesChanged() }
+    }
 
     /// The local directory where audiobooks are stored
     nonisolated static var audiobooksDirectory: URL {
@@ -196,6 +198,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
         // Move file to permanent location (must happen synchronously before this method returns)
         let destination = LocalBookFile.url(driveFileId: driveFileId, fileName: fileName)
         try? FileManager.default.removeItem(at: destination)
+        defer { LocalBookFile.filesChanged() }
 
         do {
             try FileManager.default.moveItem(at: location, to: destination)

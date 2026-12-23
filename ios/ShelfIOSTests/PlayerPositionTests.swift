@@ -68,6 +68,19 @@ final class PlayerPositionTests: XCTestCase {
         XCTAssertEqual(stuck.playbackPosition, 200)
     }
 
+    func testABrokenDownloadIsRemovedFromThisDeviceOnly() async throws {
+        let broken = try localBook("Broken", position: 200)
+        try Data(repeating: 7, count: 4_096).write(to: try XCTUnwrap(broken.localFileURL))
+        LocalBookFile.filesChanged()
+        XCTAssertTrue(broken.isOnDevice)
+
+        player.openBook(broken)
+        await waitUntil("load fails") { self.audio.playbackError != nil }
+
+        XCTAssertFalse(broken.isOnDevice)
+        XCTAssertTrue(broken.isDownloaded, "another device may have a file that works")
+    }
+
     func testPlayAndPauseAfterAFailedLoadKeepsThePlace() async throws {
         let broken = try localBook("Broken", position: 200)
         try Data(repeating: 7, count: 4_096).write(to: try XCTUnwrap(broken.localFileURL))

@@ -73,7 +73,7 @@ struct BookGridCardView: View {
                 } label: {
                     Label("Cancel Download", systemImage: "xmark.circle")
                 }
-            } else if !book.isDownloaded {
+            } else if !book.isOnDevice {
                 Button {
                     Haptics.medium()
                     libraryVM.downloadBook(book)
@@ -229,7 +229,7 @@ private struct BookGridStatusBadge: View {
                     .foregroundColor(.white)
                     .padding(5)
                     .background(AppColors.accent, in: Circle())
-            } else if book.isDownloaded {
+            } else if book.isOnDevice {
                 // Downloaded checkmark
                 Image(systemName: "checkmark")
                     .font(.caption2)
@@ -239,6 +239,6 @@ private struct BookGridStatusBadge: View {
                     .background(AppColors.downloaded, in: Circle())
             }
         }
-        .animation(AppAnimation.statusChange, value: book.isDownloaded)
+        .animation(AppAnimation.statusChange, value: book.isOnDevice)
     }
 }

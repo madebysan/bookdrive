@@ -22,6 +22,7 @@ final class LocalBookFileTests: XCTestCase {
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: DownloadManager.storageDirectory)
         DownloadManager.storageDirectory = realStorage
+        UserDefaults.standard.removeObject(forKey: "unclaimedOldDownloads")
     }
 
     /// Delivers a finished download through the real URLSession delegate method
@@ -30,7 +31,6 @@ final class LocalBookFileTests: XCTestCase {
         try Data(repeating: content, count: 2_048).write(to: temporary)
         let task = FinishedDownloadTask(description: "\(book.driveFileId!):::\(book.filePath!)")
         downloads.urlSession(.shared, downloadTask: task, didFinishDownloadingTo: temporary)
-        book.isDownloaded = true
     }
 
     private func content(of book: Book) -> UInt8? {
@@ -73,16 +73,94 @@ final class LocalBookFileTests: XCTestCase {
         XCTAssertFalse(LocalBookFile.name(driveFileId: "../id", fileName: "a.mp3").contains("/"))
     }
 
-    func testDownloadStaysWhileTheSameDriveFileIsUsedByAnotherLibrary() throws {
-        let one = TestStore.makeBook(in: context, driveFileId: "same-id", fileName: "Dune.mp3")
-        let two = TestStore.makeBook(in: context, driveFileId: "same-id", fileName: "Dune.mp3")
+    func testRemovingADownloadDeletesTheFileThatTwoLibrariesShare() throws {
+        let here = TestStore.makeLibrary(in: context), elsewhere = TestStore.makeLibrary(in: context, folderId: "folder-2")
+        let one = TestStore.makeBook(in: context, library: here, driveFileId: "same-id", fileName: "Dune.mp3")
+        let two = TestStore.makeBook(in: context, library: elsewhere, driveFileId: "same-id", fileName: "Dune.mp3")
         try finishDownload(of: one, content: 1)
-        two.isDownloaded = true
+        XCTAssertTrue(two.isOnDevice)
 
         library.deleteDownload(for: one)
-        XCTAssertFalse(two.willStream)
-        library.deleteDownload(for: two)
+        XCTAssertNil(content(of: one))
+        XCTAssertFalse(one.isOnDevice)
+        XCTAssertFalse(two.isOnDevice)
+        XCTAssertTrue(two.willStream)
+
+        try finishDownload(of: two, content: 2)
+        XCTAssertTrue(one.isOnDevice)
+        library.books = [one]
+        library.deleteAllDownloads()
         XCTAssertNil(content(of: two))
+        XCTAssertFalse(two.isOnDevice)
+    }
+
+    func testRemovingADownloadWhoseFileIsGoneClearsItsTick() throws {
+        let book = TestStore.makeBook(in: context, driveFileId: "dune-id", fileName: "Dune.mp3")
+        try finishDownload(of: book, content: 1)
+        XCTAssertTrue(book.isOnDevice)
+        try FileManager.default.removeItem(at: XCTUnwrap(book.localFileURL))
+
+        library.deleteDownload(for: book)
+        XCTAssertFalse(book.isOnDevice)
+    }
+
+    // MARK: The state comes from the file on this device
+
+    func testAMarkFromAnotherDeviceDoesNotCountAsADownload() {
+        let book = TestStore.makeBook(in: context, driveFileId: "dune-id", fileName: "Dune.mp3", isDownloaded: true)
+        XCTAssertFalse(book.isOnDevice)
+        XCTAssertTrue(book.willStream)
+        XCTAssertEqual(LibraryViewModel.filterAndSort([book], filter: .downloaded, genre: nil, searchText: "", sortOrder: .title), [])
+
+        library.books = [book]
+        XCTAssertFalse(library.visibleFilters.contains(.downloaded))
+        XCTAssertEqual(library.nonDownloadedCount, 1)
+    }
+
+    func testADownloadStaysWhenAnotherDeviceClearsTheMark() throws {
+        let book = TestStore.makeBook(in: context, driveFileId: "dune-id", fileName: "Dune.mp3")
+        try finishDownload(of: book, content: 1)
+        book.isDownloaded = false
+
+        XCTAssertTrue(book.isOnDevice)
+        XCTAssertFalse(book.willStream)
+        library.books = [book]
+        XCTAssertTrue(library.visibleFilters.contains(.downloaded))
+        XCTAssertEqual(library.nonDownloadedCount, 0)
+    }
+
+    func testDownloadingAndRemovingLeaveTheMarkForOtherDevicesAlone() async throws {
+        let removed = TestStore.makeBook(in: context, driveFileId: "dune-id", fileName: "Dune.mp3", isDownloaded: true)
+        let added = TestStore.makeBook(in: context, driveFileId: "emma-id", fileName: "Emma.mp3")
+        library.books = [removed, added]
+        library.filter = .downloaded
+        try finishDownload(of: removed, content: 1)
+        try finishDownload(of: added, content: 2)
+        await waitUntil("both are listed") { self.library.displayBooks.count == 2 }
+
+        // Longer than the view model's own first updates take
+        try await Task.sleep(for: .milliseconds(300))
+        library.deleteDownload(for: removed)
+        await waitUntil("one is listed") { self.library.displayBooks == [added] }
+        XCTAssertFalse(removed.isOnDevice)
+        XCTAssertTrue(removed.isDownloaded, "another device may have its own file")
+        XCTAssertFalse(added.isDownloaded, "another device has no file")
+    }
+
+    func testALargeLibraryIsCheckedWithoutTheDisk() throws {
+        let books = (0..<5_000).map { TestStore.makeBook(in: context, driveFileId: "1AbCdEfGhIjKlMnOpQrStUvWxYz-\($0)", fileName: "Book \($0).m4b") }
+        for book in books.prefix(2_000) { try Data().write(to: XCTUnwrap(book.localFileURL)) }
+        LocalBookFile.filesChanged()
+
+        XCTAssertTrue(books[0].isOnDevice)
+        let time = ContinuousClock().measure { XCTAssertEqual(books.filter(\.isOnDevice).count, 2_000) }
+        XCTAssertLessThan(time, .milliseconds(200))
+
+        // Nothing is read again until a file is added or removed
+        try FileManager.default.removeItem(at: DownloadManager.audiobooksDirectory)
+        XCTAssertEqual(books.filter(\.isOnDevice).count, 2_000)
+        LocalBookFile.filesChanged()
+        XCTAssertEqual(books.filter(\.isOnDevice).count, 0)
     }
 
     // MARK: Clear All Downloads
@@ -122,7 +200,7 @@ final class LocalBookFileTests: XCTestCase {
         LocalBookFile.adoptLegacyFiles(in: context)
 
         XCTAssertEqual(content(of: book), 5)
-        XCTAssertTrue(book.isDownloaded)
+        XCTAssertTrue(book.isOnDevice)
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
         XCTAssertFalse(context.hasChanges)
     }
@@ -134,7 +212,7 @@ final class LocalBookFileTests: XCTestCase {
 
         LocalBookFile.adoptLegacyFiles(in: context)
 
-        XCTAssertFalse(hobbit.isDownloaded)
+        XCTAssertFalse(hobbit.isOnDevice)
         XCTAssertNil(content(of: hobbit))
         XCTAssertTrue(FileManager.default.fileExists(atPath: old.path))
     }
@@ -156,9 +234,49 @@ final class LocalBookFileTests: XCTestCase {
         LocalBookFile.adoptLegacyFiles(in: context)
 
         XCTAssertEqual(content(of: hobbit), 5)
-        XCTAssertTrue(hobbit.isDownloaded)
+        XCTAssertTrue(hobbit.isOnDevice)
         XCTAssertNil(content(of: dune))
-        XCTAssertFalse(dune.isDownloaded)
+        XCTAssertFalse(dune.isOnDevice)
+    }
+
+    func testTwoDevicesThatUpdateBeforeICloudSyncsBothKeepTheirDownload() throws {
+        // Each device has its own copy of the marks; iCloud merges the changed ones afterwards
+        let devices = (0..<2).map { DownloadManager.storageDirectory.appendingPathComponent("device \($0)") }
+        let stores = devices.map { _ in TestStore.makeContext() }
+        var books: [[Book]] = []
+        for (index, store) in stores.enumerated() {
+            DownloadManager.storageDirectory = devices[index]
+            books.append([
+                TestStore.makeBook(in: store, driveFileId: "dune-id", fileName: "Part 01.mp3", fileSize: 2_000, isDownloaded: true),
+                TestStore.makeBook(in: store, driveFileId: "hobbit-id", fileName: "Part 01.mp3", fileSize: 3_000, isDownloaded: true),
+            ])
+            try store.save()
+            try writeOldFile("Part 01.mp3", content: UInt8(index), size: index == 0 ? 2_000 : 3_000)
+            LocalBookFile.adoptLegacyFiles(in: store)
+        }
+        for title in 0..<2 {
+            let mark = books[0][title].isDownloaded && books[1][title].isDownloaded
+            for device in 0..<2 { books[device][title].isDownloaded = mark }
+        }
+
+        for device in 0..<2 {
+            DownloadManager.storageDirectory = devices[device]
+            LocalBookFile.adoptLegacyFiles(in: stores[device])
+            XCTAssertEqual(books[device].map(\.isOnDevice), [device == 0, device == 1])
+            XCTAssertEqual(books[device].map(\.willStream), [device == 1, device == 0])
+        }
+    }
+
+    func testOldFileOfUnknownOwnerIsNotGivenToTheBookThatIsLeft() throws {
+        try writeOldFile("Part 01.mp3", content: 5, size: 3_000)
+        let dune = TestStore.makeBook(in: context, driveFileId: "dune-id", fileName: "Part 01.mp3", fileSize: 2_000, isDownloaded: true)
+        let hobbit = TestStore.makeBook(in: context, driveFileId: "hobbit-id", fileName: "Part 01.mp3", fileSize: 2_500, isDownloaded: true)
+        LocalBookFile.adoptLegacyFiles(in: context)
+        context.delete(hobbit)
+
+        LocalBookFile.adoptLegacyFiles(in: context)
+        XCTAssertFalse(dune.isOnDevice)
+        XCTAssertNil(content(of: dune))
     }
 
     func testTwoDevicesEachKeepTheirOwnSharedOldFile() throws {
@@ -202,8 +320,8 @@ final class LocalBookFileTests: XCTestCase {
         let hobbit = TestStore.makeBook(in: context, driveFileId: "hobbit-id", fileName: "Part 01.mp3", fileSize: 3_000, isDownloaded: true)
 
         LocalBookFile.adoptLegacyFiles(in: context)
-        XCTAssertFalse(dune.isDownloaded)
-        XCTAssertFalse(hobbit.isDownloaded)
+        XCTAssertFalse(dune.isOnDevice)
+        XCTAssertFalse(hobbit.isOnDevice)
         XCTAssertTrue(FileManager.default.fileExists(atPath: old.path))
 
         // Clearing one library must not take a file that another library's book may own
@@ -222,8 +340,15 @@ final class LocalBookFileTests: XCTestCase {
         LocalBookFile.adoptLegacyFiles(in: context)
 
         XCTAssertEqual(content(of: book), 9)
-        XCTAssertTrue(book.isDownloaded)
+        XCTAssertTrue(book.isOnDevice)
         XCTAssertTrue(FileManager.default.fileExists(atPath: old.path))
+
+        // Nor does it bring back a download that was removed, although the mark stays
+        book.isDownloaded = true
+        LocalBookFile.adoptLegacyFiles(in: context)
+        library.deleteDownload(for: book)
+        LocalBookFile.adoptLegacyFiles(in: context)
+        XCTAssertFalse(book.isOnDevice)
     }
 }
 

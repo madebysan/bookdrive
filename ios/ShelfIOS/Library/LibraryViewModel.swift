@@ -56,7 +56,7 @@ class LibraryViewModel: ObservableObject {
             filters.append(.quickListens)
         }
         // Show Downloaded only when there are downloaded books
-        if books.contains(where: { $0.isDownloaded }) {
+        if books.contains(where: { $0.isOnDevice }) {
             filters.append(.downloaded)
         }
         if books.contains(where: { $0.isHidden }) {
@@ -145,6 +145,15 @@ class LibraryViewModel: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // Rows, players and the Downloaded filter show which files are on this device
+        LocalBookFile.changes
+            .sink { [weak self] in
+                self?.objectWillChange.send()
+                self?.downloadManager.objectWillChange.send()
+                self?.bookChanges.send()
+            }
+            .store(in: &cancellables)
+
         // Rebuild displayBooks when its inputs change. `receive(on:)` defers the sink to
         // the next main-queue turn so the @Published properties hold their new values.
         let inputs = Publishers.CombineLatest4($books, $filter, $selectedGenre, $sortOrder)
@@ -230,7 +239,7 @@ class LibraryViewModel: ObservableObject {
         case .starred:
             result = result.filter { !$0.isHidden && $0.isStarred }
         case .downloaded:
-            result = result.filter { !$0.isHidden && $0.isDownloaded }
+            result = result.filter { !$0.isHidden && $0.isOnDevice }
         case .hidden:
             result = result.filter { $0.isHidden }
         }
@@ -348,13 +357,7 @@ class LibraryViewModel: ObservableObject {
             let listingSeconds = Date().timeIntervalSince(started)
 
             let outcome = LibrarySync.reconcile(driveResults: driveResults, library: library, context: context)
-            PersistenceController.shared.save()
-            do {
-                try RemovedBookArchive.shared.forgetRestored(in: library, context: context)
-            } catch {
-                // The next sync tries again
-                print("[Shelf] Could not update the history of removed books: \(error.localizedDescription)")
-            }
+            saveRestoredHistory(in: library)
             print("[Shelf] Sync: \(outcome.listed) files in Drive, \(outcome.added) new, \(outcome.removed) removed, listed in \(String(format: "%.1f", listingSeconds))s")
 
             // The user may have switched libraries while Drive was being listed.
@@ -364,6 +367,30 @@ class LibraryViewModel: ObservableObject {
             startEnrichment()
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Saves history that was put back, then drops it from the archive
+    private func saveRestoredHistory(in library: Library) {
+        PersistenceController.shared.save()
+        do {
+            try RemovedBookArchive.shared.forgetRestored(in: library, context: context)
+        } catch {
+            // The next sync tries again
+            print("[Shelf] Could not update the history of removed books: \(error.localizedDescription)")
+        }
+    }
+
+    /// A file that was replaced by another encoding is only recognised by its length, which
+    /// is not known until the new file has been read
+    private func restoreReplacedBooks() {
+        guard let library = currentLibrary else { return }
+        do {
+            try RemovedBookArchive.shared.restoreReplacements(in: library, context: context)
+            saveRestoredHistory(in: library)
+        } catch {
+            // The next sync tries again
+            print("[Shelf] Could not restore the history of replaced books: \(error.localizedDescription)")
         }
     }
 
@@ -386,6 +413,7 @@ class LibraryViewModel: ObservableObject {
                 self.enrichmentPending = false
                 await self.fetchRemoteMetadata()
                 guard !Task.isCancelled else { break }
+                self.restoreReplacedBooks()
                 await self.lookUpMissingCovers()
             }
             if let self, self.enrichmentGeneration == generation {
@@ -441,7 +469,7 @@ class LibraryViewModel: ObservableObject {
 
     /// Downloads all non-downloaded, non-hidden books
     func downloadAll() {
-        let eligible = books.filter { !$0.isDownloaded && !$0.isHidden }
+        let eligible = books.filter { !$0.isOnDevice && !$0.isHidden }
         downloadManager.queuedCount = eligible.count
         for book in eligible {
             downloadBook(book)
@@ -450,7 +478,7 @@ class LibraryViewModel: ObservableObject {
 
     /// Downloads all non-downloaded books in the current filtered view
     func downloadFiltered() {
-        let eligible = displayBooks.filter { !$0.isDownloaded }
+        let eligible = displayBooks.filter { !$0.isOnDevice }
         downloadManager.queuedCount = eligible.count
         for book in eligible {
             downloadBook(book)
@@ -459,21 +487,18 @@ class LibraryViewModel: ObservableObject {
 
     /// Count of non-downloaded books (for confirmation dialogs)
     var nonDownloadedCount: Int {
-        books.filter { !$0.isDownloaded && !$0.isHidden }.count
+        books.filter { !$0.isOnDevice && !$0.isHidden }.count
     }
 
     /// Count of non-downloaded books in current filtered view
     var nonDownloadedFilteredCount: Int {
-        displayBooks.filter { !$0.isDownloaded }.count
+        displayBooks.filter { !$0.isOnDevice }.count
     }
 
     /// Deletes the local file for a book but keeps metadata intact
     func deleteDownload(for book: Book) {
-        LocalBookFile.delete(for: book)
-        book.isDownloaded = false
         // Keep metadata (title, author, cover, duration) — it was fetched remotely
-        PersistenceController.shared.save()
-        objectWillChange.send()
+        LocalBookFile.delete(for: book)
     }
 
     /// Deletes the local files of every book in the current library, and files no book uses
@@ -771,7 +796,7 @@ class LibraryViewModel: ObservableObject {
         return jpeg
     }
 
-    /// Called when a background download completes — marks book as downloaded and extracts metadata
+    /// Called when a background download completes — extracts metadata
     private func handleDownloadCompleted(driveFileId: String, localURL: URL?) {
         // Clean up the download progress entry regardless of success/failure
         // (keep it briefly so the UI can show the error, then remove)
@@ -787,13 +812,11 @@ class LibraryViewModel: ObservableObject {
         }
 
         downloadManager.activeDownloads.removeValue(forKey: driveFileId)
+        objectWillChange.send()
         guard let localURL = localURL else { return }
 
         // Find the book by drive ID
         guard let book = books.first(where: { $0.driveFileId == driveFileId }) else { return }
-
-        book.isDownloaded = true
-        PersistenceController.shared.save()
 
         // Extract metadata from the local file (more reliable than remote for some formats)
         Task {
