@@ -6,7 +6,7 @@ Usage: frame.py <attachments-dir> <output-dir>
 <attachments-dir> is the output of `xcrun xcresulttool export attachments`
 (it holds manifest.json). Each slot in slots.json names the attachment it uses;
 the theme block sets colours and fonts. Renders frame.html with headless Chrome
-at the canvas size and writes opaque PNGs. Shared by every app; edit slots.json, not this.
+at the canvas size and writes opaque PNGs. To change them, edit slots.json, not this.
 """
 
 import html

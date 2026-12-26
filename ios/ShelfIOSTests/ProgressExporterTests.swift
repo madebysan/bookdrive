@@ -2,8 +2,8 @@ import XCTest
 import CoreData
 @testable import ShelfIOS
 
-/// The progress JSON is the one format macOS, iOS, and Android all read and write.
-/// These tests pin its shape as much as its behavior.
+/// People keep progress files as backups, so files from older versions must stay readable.
+/// These tests pin the shape of the JSON as much as its behavior.
 final class ProgressExporterTests: XCTestCase {
 
     private var context: NSManagedObjectContext!

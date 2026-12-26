@@ -397,6 +397,15 @@ class AudioPlayerService: ObservableObject {
         updateNowPlayingInfo()
     }
 
+    /// Saves the position, stops, and lets go of the book, also on the lock screen
+    func close() {
+        stop()
+        cancelSleepTimer()
+        player?.replaceCurrentItem(with: nil)
+        currentBook = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
     /// Saves current position and stops playback
     func stop() {
         savePosition()
@@ -726,7 +735,7 @@ class AudioPlayerService: ObservableObject {
 
     private func startSaveTimer() {
         saveTimer?.invalidate()
-        // Save every 10 seconds on iOS (more frequent than macOS's 30s due to possible process termination)
+        // Every 10 seconds, because iOS can end the app at any time while it is in the background
         saveTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.savePosition()

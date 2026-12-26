@@ -40,6 +40,14 @@
     <array>
         <string>audio</string>
         <string>remote-notification</string>
+        <string>processing</string>
+    </array>
+
+    <!-- Background sync: overnight catch-up and continued reading (App/BackgroundSync.swift) -->
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>com.madebysan.ShelfIOS.librarySync</string>
+        <string>com.madebysan.ShelfIOS.reading.*</string>
     </array>
 </dict>
 </plist>

@@ -36,6 +36,9 @@ class GoogleDriveService {
         self.auth = auth
     }
 
+    /// The signed-in Google account, to tell whose Drive a listing came from
+    @MainActor var accountID: String? { auth.accountID }
+
     // MARK: - Credentials
 
     /// The credential to use for a library: the signed-in user's token
@@ -345,12 +348,15 @@ private final class RedirectInterceptor: NSObject, URLSessionTaskDelegate {
 
 enum DriveError: LocalizedError {
     case notAuthenticated
+    case anotherAccount
     case httpError(Int, String?)
 
     var errorDescription: String? {
         switch self {
         case .notAuthenticated:
             return "Not signed in to Google. Please sign in again."
+        case .anotherAccount:
+            return "This library belongs to another Google account. Sign in with that account to open it."
         case .httpError(let code, let message):
             return "Google Drive error (HTTP \(code))\(message.map { ": \($0)" } ?? "")."
         }

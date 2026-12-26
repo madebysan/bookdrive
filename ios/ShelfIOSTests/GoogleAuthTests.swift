@@ -69,6 +69,25 @@ final class GoogleAuthTests: XCTestCase {
         XCTAssertFalse(auth.isSignedIn, "Google rejected the sign-in after all")
     }
 
+    func testBackgroundRestoreJoinsTheLaunchRestore() async {
+        let client = FakeGoogle(hasSavedSignIn: true, restoreError: nil)
+        client.isHeld = true
+        let auth = GoogleAuthService(client: client)
+        await waitUntil("restore runs") { client.restoreCount == 1 }
+
+        async let restored = auth.restoreSession()
+        try? await Task.sleep(for: .milliseconds(100))
+        client.isHeld = false
+        let result = await restored
+        XCTAssertTrue(result)
+        XCTAssertEqual(client.restoreCount, 1)
+
+        let offlineAuth = GoogleAuthService(client: FakeGoogle(hasSavedSignIn: true, restoreError: offline))
+        let offlineResult = await offlineAuth.restoreSession()
+        XCTAssertFalse(offlineResult)
+        XCTAssertTrue(offlineAuth.isSignedIn)
+    }
+
     func testSignOutWinsOverARestoreThatFinishesLater() async {
         let client = FakeGoogle(hasSavedSignIn: true, restoreError: nil)
         client.isHeld = true

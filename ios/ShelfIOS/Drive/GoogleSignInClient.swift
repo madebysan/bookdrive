@@ -3,6 +3,8 @@ import GoogleSignIn
 
 /// The signed-in Google user, as far as the app needs to know
 struct GoogleAccount {
+    /// Google's ID for the account, which stays the same when the email address changes
+    var id: String?
     let name: String?
     let email: String?
     /// nil when the SDK does not know them, which can happen after a restore
@@ -55,6 +57,6 @@ struct GoogleSignInSDKClient: GoogleSignInClient {
 
 extension GoogleAccount {
     init(_ user: GIDGoogleUser) {
-        self.init(name: user.profile?.name, email: user.profile?.email, grantedScopes: user.grantedScopes)
+        self.init(id: user.userID, name: user.profile?.name, email: user.profile?.email, grantedScopes: user.grantedScopes)
     }
 }

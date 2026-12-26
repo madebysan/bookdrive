@@ -26,6 +26,7 @@ struct SettingsView: View {
     @State private var showImportResult = false
     @State private var importResultMessage = ""
     @AppStorage("appearance") private var appearance: Int = 0
+    @AppStorage(LibraryViewModel.looksUpCoversKey) private var looksUpCovers = true
 
     var body: some View {
         settingsList
@@ -140,6 +141,15 @@ struct SettingsView: View {
                 }
             }
             .disabled(isRefreshingMetadata)
+
+            Toggle(isOn: $looksUpCovers) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Find Covers Online")
+                    Text("For files without a cover, sends the title and author to Apple, Google Books and Open Library.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             Button {
                 isLookingUpCovers = true

@@ -51,6 +51,15 @@ class PlayerViewModel: ObservableObject {
         open(book, from: .savedPlace)
     }
 
+    /// Closes the player and forgets the book, for example on sign-out
+    func close() {
+        openTask?.cancel()
+        audioService.close()
+        showFullPlayer = false
+        isDiscoverMode = false
+        currentBook = nil
+    }
+
     /// Shows the player for a book, loads its chapters and bookmarks, then plays it
     private func open(_ book: Book, from start: AudioPlayerService.StartingPoint) {
         let savesProgress = !isDiscoverMode

@@ -123,6 +123,29 @@ extension Book {
         return "Uncategorized"
     }
 
+    /// Narrators of this book, one name each. Prefers the narrator tag; without one,
+    /// falls back to the Audible-style "Author, Narrator" author field, so a book by
+    /// two co-authors and no narrator tag lists the second author here.
+    /// `narrator` is nil until the file has been read and "" when it carried no tag.
+    var narratorNames: [String] {
+        if let tagged = narrator, !tagged.isEmpty {
+            return Self.splitNames(tagged)
+        }
+        return Array(Self.splitNames(author ?? "").dropFirst())
+    }
+
+    /// Group name for books with no known narrator
+    static let unknownNarrator = "Unknown Narrator"
+
+    /// Splits "A, B & C" or "A; B" into trimmed, de-duplicated names
+    static func splitNames(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text
+            .components(separatedBy: CharacterSet(charactersIn: ",;&"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
     /// Display subfolder name (nil if the book is in the root folder)
     var displaySubfolder: String? {
         guard let name = subfolderName, !name.isEmpty else { return nil }

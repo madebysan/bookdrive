@@ -243,6 +243,15 @@ struct RemovedBookArchive {
 
     // MARK: - File
 
+    /// Drops everything about a library that the user removed
+    func forgetLibrary(folderId: String) throws {
+        let stored = try load()
+        var contents = stored
+        contents.entries.removeAll { $0.folderId == folderId }
+        contents.places[folderId] = nil
+        if contents != stored { try save(contents, folderId: folderId) }
+    }
+
     /// Throws if the file exists but cannot be read right now. A damaged file counts as empty.
     func load() throws -> Contents {
         guard FileManager.default.fileExists(atPath: url.path) else { return Contents() }

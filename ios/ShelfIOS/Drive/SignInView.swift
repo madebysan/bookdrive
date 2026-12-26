@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Welcome screen shown when the user is not signed in. Explains what Bookdrive does
-/// before asking for Google sign-in. Picked from three prototypes on 2026-10-18.
+/// before asking for Google sign-in.
 struct SignInView: View {
     @EnvironmentObject var auth: GoogleAuthService
     @State private var appeared = false

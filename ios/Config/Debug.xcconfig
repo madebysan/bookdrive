@@ -1,0 +1,3 @@
+// Settings for one developer's machine, such as extra compilation flags, can go in
+// Local.xcconfig next to this file. It is optional and not part of the repository.
+#include? "Local.xcconfig"

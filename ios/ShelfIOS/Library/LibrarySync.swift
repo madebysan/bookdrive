@@ -7,6 +7,22 @@ import CoreData
 /// here means it can be exercised in tests with fixture `DriveItem`s.
 enum LibrarySync {
 
+    /// Drive's name for the top level, which is a different folder for every account
+    static let rootFolderId = "root"
+
+    /// Whether a listing of the top level comes from another account's Drive: the library has
+    /// books, and none of them is there. Reconciling with it would remove them all. Any other
+    /// folder has an ID of its own, so an emptied folder there is a real change.
+    static func isFromAnotherDrive(
+        _ driveResults: [(file: DriveItem, subfolder: String?)], library: Library, context: NSManagedObjectContext
+    ) -> Bool {
+        guard library.folderPath == rootFolderId else { return false }
+        let request: NSFetchRequest<Book> = Book.fetchRequest()
+        request.predicate = NSPredicate(format: "library == %@", library)
+        let known = Set(((try? context.fetch(request)) ?? []).compactMap(\.driveFileId))
+        return !known.isEmpty && known.isDisjoint(with: driveResults.map(\.file.id))
+    }
+
     struct Outcome: Equatable {
         /// Entries in the Drive listing, including duplicates
         let listed: Int

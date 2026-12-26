@@ -99,6 +99,15 @@ class DownloadManager: NSObject, ObservableObject {
         activeDownloads.removeValue(forKey: driveFileId)
     }
 
+    /// Cancels every download, including ones started before the app was last closed
+    func cancelAll() {
+        session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+        tasks.removeAll()
+        fileNames.removeAll()
+        activeDownloads.removeAll()
+        queuedCount = 0
+    }
+
     /// Whether a file is currently downloading
     func isDownloading(_ driveFileId: String) -> Bool {
         tasks.values.contains(driveFileId)

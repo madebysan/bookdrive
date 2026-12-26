@@ -130,4 +130,49 @@ final class LibraryFilterSortTests: XCTestCase {
         let root = TestStore.makeBook(in: context, title: "Aardvark")
         XCTAssertEqual(run([root, b1, a1], sort: .subfolder), ["Zed", "Amy", "Aardvark"])
     }
+
+    // MARK: Narrators
+
+    private func book(_ title: String, author: String? = nil, narrator: String?, hidden: Bool = false) -> Book {
+        let book = TestStore.makeBook(in: context, title: title, author: author, isHidden: hidden)
+        book.narrator = narrator
+        return book
+    }
+
+    func testNarratorNamesPreferTagThenAudibleAuthorField() {
+        XCTAssertEqual(book("Tagged", author: "Frank Herbert", narrator: "Scott Brick & Simon Vance").narratorNames,
+                       ["Scott Brick", "Simon Vance"])
+        XCTAssertEqual(book("Audible", author: "Stephen King, Craig Wasson", narrator: nil).narratorNames, ["Craig Wasson"])
+        XCTAssertEqual(book("No tag", author: "Stephen King, Craig Wasson", narrator: "").narratorNames, ["Craig Wasson"])
+        XCTAssertEqual(book("Unknown", author: "George Orwell", narrator: "").narratorNames, [])
+    }
+
+    func testNarratorGroupsSortByBookCountWithUnknownLast() {
+        let books = [
+            book("A", narrator: "Simon Vance"),
+            book("B", narrator: "Scott Brick, Simon Vance"),
+            book("C", narrator: "Scott Brick"),
+            book("D", narrator: "Simon Vance"),
+            book("E", author: "Nobody", narrator: ""),
+            book("F", narrator: "Simon Vance", hidden: true),
+        ]
+        let groups = LibraryViewModel.narratorGroups(books)
+        XCTAssertEqual(groups.map(\.name), ["Simon Vance", "Scott Brick", Book.unknownNarrator])
+        XCTAssertEqual(groups.map { $0.books.map(\.displayTitle) }, [["A", "B", "D"], ["B", "C"], ["E"]])
+    }
+
+    func testNarratorFilterMatchesAnyNarratorAndUnknown() {
+        let books = [
+            book("Duo", narrator: "Scott Brick, Simon Vance"),
+            book("Solo", narrator: "Simon Vance"),
+            book("Untagged", author: "Nobody", narrator: ""),
+        ]
+        func titles(_ narrator: String) -> [String] {
+            LibraryViewModel.filterAndSort(books, filter: .all, genre: nil, narrator: narrator, searchText: "", sortOrder: .title)
+                .map(\.displayTitle)
+        }
+        XCTAssertEqual(titles("Scott Brick"), ["Duo"])
+        XCTAssertEqual(titles("Simon Vance"), ["Duo", "Solo"])
+        XCTAssertEqual(titles(Book.unknownNarrator), ["Untagged"])
+    }
 }

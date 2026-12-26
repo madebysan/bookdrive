@@ -55,12 +55,29 @@ final class CoverImageCache {
         cache.removeAllObjects()
     }
 
+    /// Above this, opening an image can use more memory than an iPhone allows an app. A cover of
+    /// a few kilobytes can claim any size, and even a small thumbnail needs the whole image.
+    private static let maxPixelCount = 50_000_000.0
+
+    static func isTooLarge(_ data: Data) -> Bool {
+        CGImageSourceCreateWithData(data as CFData, nil).map(isTooLarge) ?? false
+    }
+
+    /// Reads the size from the image's header, without decoding it
+    private static func isTooLarge(_ source: CGImageSource) -> Bool {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Double,
+              let height = properties[kCGImagePropertyPixelHeight] as? Double else { return false }
+        return width * height > maxPixelCount
+    }
+
     /// Decodes image data straight to a bitmap no larger than `maxPixelSize` on its longest side.
     static func decode(_ data: Data, maxPixelSize: Int) -> UIImage? {
         let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions as CFDictionary) else {
             return nil
         }
+        guard !isTooLarge(source) else { return nil }
         let thumbnailOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

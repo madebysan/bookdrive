@@ -7,6 +7,8 @@ struct AudiobookMetadata {
     var title: String?
     var author: String?
     var genre: String?
+    /// Narrator from the composer tag (©wrt / TCOM) or iTunes' narrator atom (©nrt)
+    var narrator: String?
     var year: Int32 = 0
     var rating: Int16 = 0       // 0 = unrated, 20/40/60/80/100 = 1–5 stars (iTunes scale)
     var duration: Double = 0
@@ -93,7 +95,7 @@ enum MetadataExtractor {
 
     /// Builds an asset for a Drive file. Resolves the signed redirect first so the asset
     /// needs no auth headers (AVURLAsset drops them on cross-origin redirects); falls
-    /// back to the direct media URL, which carries the API key itself or gets a header.
+    /// back to the direct media URL with an authorization header.
     static func remoteAsset(driveFileId: String, credential: DriveCredential) async -> AVURLAsset {
         if let resolvedURL = await GoogleDriveService.resolveStreamURL(for: driveFileId, credential: credential) {
             return AVURLAsset(url: resolvedURL)
@@ -199,6 +201,18 @@ enum MetadataExtractor {
                             // Album artist overrides whatever common pass found,
                             // because in audiobooks this is the actual author
                             metadata.author = val
+                        }
+                    }
+
+                    // Narrator — audiobook taggers put it in
+                    // "composer"; some files use the dedicated ©nrt atom instead.
+                    if metadata.narrator == nil,
+                       identifier == .iTunesMetadataComposer ||
+                       identifier == .id3MetadataComposer ||
+                       identifier.rawValue.hasSuffix("%A9nrt") {
+                        if let val = try? await item.load(.stringValue),
+                           !val.trimmingCharacters(in: .whitespaces).isEmpty {
+                            metadata.narrator = val
                         }
                     }
 

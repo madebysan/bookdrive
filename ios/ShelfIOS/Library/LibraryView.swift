@@ -7,6 +7,7 @@ struct LibraryView: View {
     @EnvironmentObject var playerVM: PlayerViewModel
     @EnvironmentObject var appVM: AppViewModel
     @State private var showGenreSheet = false
+    @State private var showNarratorSheet = false
     @State private var showManageSheet = false
     @State private var showSortSheet = false
     @State private var showSettingsSheet = false
@@ -56,6 +57,9 @@ struct LibraryView: View {
         .sheet(isPresented: $showGenreSheet) {
             GenreBrowseSheet()
         }
+        .sheet(isPresented: $showNarratorSheet) {
+            NarratorBrowseSheet()
+        }
         .sheet(isPresented: $showSortSheet) {
             SortSheet()
         }
@@ -68,7 +72,10 @@ struct LibraryView: View {
             ManageLibrariesSheet()
         }
         .safeAreaInset(edge: .top) {
-            genreChip
+            HStack(spacing: 8) {
+                genreChip
+                narratorChip
+            }
         }
         .onChange(of: libraryVM.displayBooks.isEmpty, initial: true) { _, isEmpty in
             guard !isEmpty, introAnimationsEnabled else { return }
@@ -245,6 +252,32 @@ struct LibraryView: View {
         }
     }
 
+    @ViewBuilder
+    private var narratorChip: some View {
+        if let narrator = libraryVM.selectedNarrator {
+            HStack {
+                Image(systemName: "person.wave.2")
+                    .font(.caption)
+                Text(narrator)
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+                Button {
+                    libraryVM.selectedNarrator = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption)
+                }
+                .accessibilityLabel("Clear narrator filter")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(AppColors.accentSoft)
+            .clipShape(Capsule())
+            .padding(.bottom, 4)
+        }
+    }
+
     // MARK: - Toolbar
 
     private var libraryToolbarLeading: some ToolbarContent {
@@ -314,6 +347,12 @@ struct LibraryView: View {
                     showGenreSheet = true
                 } label: {
                     Label("Genres", systemImage: "books.vertical")
+                }
+
+                Button {
+                    showNarratorSheet = true
+                } label: {
+                    Label("Narrators", systemImage: "person.wave.2")
                 }
 
                 Button {
@@ -471,6 +510,7 @@ struct ManageLibrariesSheet: View {
                 Button("Cancel", role: .cancel) { libraryToDelete = nil }
                 Button("Remove", role: .destructive) {
                     if let library = libraryToDelete {
+                        libraryVM.cancelDownloads(in: library)
                         appVM.removeLibrary(library)
                         libraryToDelete = nil
                         // If no libraries left, dismiss the sheet (app goes to folder picker)

@@ -17,7 +17,7 @@ struct FolderPickerView: View {
     /// Convenience init for the root level (Google Drive root)
     init(driveService: GoogleDriveService) {
         self.driveService = driveService
-        self.folderId = "root"
+        self.folderId = LibrarySync.rootFolderId
         self.folderName = "Google Drive"
     }
 

@@ -36,8 +36,28 @@ class AppViewModel: ObservableObject {
     /// Core Data context for Library entity operations
     private let context: NSManagedObjectContext
 
-    init() {
-        self.context = PersistenceController.shared.container.viewContext
+    /// Which Google accounts each library belongs to
+    private let accounts: LibraryAccounts
+    private let removedBooks: RemovedBookArchive
+
+    /// The signed-in Google account; only its libraries are shown. When it changes, libraries
+    /// without an account go to the one that has been using them.
+    var currentAccountID: String? {
+        didSet {
+            guard currentAccountID != oldValue else { return }
+            if let oldValue { claimLibraries(for: oldValue) }
+            refreshLibraries()
+        }
+    }
+
+    init(
+        context: NSManagedObjectContext = PersistenceController.shared.container.viewContext,
+        accounts: LibraryAccounts = .shared,
+        removedBooks: RemovedBookArchive = .shared
+    ) {
+        self.context = context
+        self.accounts = accounts
+        self.removedBooks = removedBooks
         refreshLibraries()
 
         // Keep the cached list current when libraries change locally or arrive from CloudKit
@@ -89,15 +109,27 @@ class AppViewModel: ObservableObject {
         return allLibraries.first { $0.id == id }
     }
 
-    /// All libraries, sorted by most recently opened first. Cached: views read this
+    /// The libraries of the current account, most recently opened first. Cached: views read this
     /// from `body`, and it used to run a Core Data fetch on every read.
     @Published private(set) var allLibraries: [Library] = []
 
     /// Reloads `allLibraries` from Core Data
     func refreshLibraries() {
+        allLibraries = storedLibraries().filter { accounts.mayOpen($0.id, account: currentAccountID) }
+    }
+
+    /// Libraries of every account
+    private func storedLibraries() -> [Library] {
         let request: NSFetchRequest<Library> = Library.fetchRequest()
         request.sortDescriptors = [NSSortDescriptor(keyPath: \Library.lastOpenedDate, ascending: false)]
-        allLibraries = (try? context.fetch(request)) ?? []
+        return (try? context.fetch(request)) ?? []
+    }
+
+    /// Gives libraries that have no account yet to `account`
+    private func claimLibraries(for account: String) {
+        for library in storedLibraries() where accounts.accounts(for: library.id).isEmpty {
+            accounts.add(account, to: library.id)
+        }
     }
 
     /// Display name for the navigation title
@@ -110,7 +142,7 @@ class AppViewModel: ObservableObject {
     /// Switches to a different library — updates active ID, timestamps, and persists
     func switchToLibrary(_ library: Library) {
         library.lastOpenedDate = Date()
-        PersistenceController.shared.save()
+        save()
         refreshLibraries()
 
         activeLibraryId = library.id
@@ -124,9 +156,15 @@ class AppViewModel: ObservableObject {
         // Check for duplicate
         let request: NSFetchRequest<Library> = Library.fetchRequest()
         request.predicate = NSPredicate(format: "folderPath == %@", folderId)
-        request.fetchLimit = 1
-
-        if let existing = try? context.fetch(request).first {
+        // "root" is a different folder for every account. Any other folder is the same one for
+        // everybody who can see it, so choosing it gives this account the existing library.
+        let existing = (try? context.fetch(request))?.first {
+            folderId != LibrarySync.rootFolderId || accounts.mayOpen($0.id, account: currentAccountID)
+        }
+        if let existing {
+            if let currentAccountID, !accounts.accounts(for: existing.id).isEmpty {
+                accounts.add(currentAccountID, to: existing.id)
+            }
             switchToLibrary(existing)
             return
         }
@@ -137,18 +175,31 @@ class AppViewModel: ObservableObject {
         library.name = folderName
         library.folderPath = folderId
         library.createdDate = Date()
-        PersistenceController.shared.save()
+        if let currentAccountID { accounts.add(currentAccountID, to: library.id) }
+        save()
         refreshLibraries()
 
         switchToLibrary(library)
     }
 
-    /// Removes a library and its books (cascade delete). Switches to the next
+    /// Removes a library, its books (cascade delete) and their downloads. Switches to the next
     /// available library, or goes to folder picker if none remain.
     func removeLibrary(_ library: Library) {
         let wasActive = (library.id == activeLibraryId)
+        let downloads = LocalBookFile.files(usedOnlyBy: library, in: context)
+        let libraryID = library.id
+        let folderId = library.folderPath ?? ""
         context.delete(library)
-        PersistenceController.shared.save()
+        save()
+        LocalBookFile.delete(downloads)
+        accounts.forget(libraryID)
+        if !storedLibraries().contains(where: { $0.folderPath == folderId }) {
+            do {
+                try removedBooks.forgetLibrary(folderId: folderId)
+            } catch {
+                print("[Shelf] Could not clear the history of the removed library: \(error.localizedDescription)")
+            }
+        }
         refreshLibraries()
 
         if wasActive {
@@ -168,13 +219,13 @@ class AppViewModel: ObservableObject {
         guard let library = activeLibrary else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         library.name = trimmed.isEmpty ? nil : trimmed
-        PersistenceController.shared.save()
+        save()
         refreshLibraries()
         objectWillChange.send()
     }
 
     /// Called on sign-out — clears the active library selection without deleting libraries.
-    /// Libraries stay in Core Data so they're still there if the user signs back in.
+    /// Libraries stay in Core Data so they're still there if the same account signs back in.
     func handleSignOut() {
         activeLibraryId = nil
         persistActiveLibraryId()
@@ -194,6 +245,15 @@ class AppViewModel: ObservableObject {
     }
 
     // MARK: - Private
+
+    private func save() {
+        guard context.hasChanges else { return }
+        do {
+            try context.save()
+        } catch {
+            print("Core Data save error: \(error.localizedDescription)")
+        }
+    }
 
     /// Persists the active library ID to both KVS and UserDefaults
     private func persistActiveLibraryId() {
@@ -251,7 +311,7 @@ class AppViewModel: ObservableObject {
         }
 
         library.lastOpenedDate = Date()
-        PersistenceController.shared.save()
+        save()
         refreshLibraries()
 
         activeLibraryId = library.id
@@ -267,15 +327,22 @@ class AppViewModel: ObservableObject {
     // MARK: - iCloud KVS Sync
 
     /// Called when another device updates KVS — refreshes the active library
-    private func handleKVStoreChange() {
-        if let idString = kvStore.string(forKey: activeLibraryIdKey),
-           let uuid = UUID(uuidString: idString) {
+    func handleKVStoreChange() {
+        refreshLibraries()  // the accounts of a library may have changed too
+        openLibrary(chosenOnAnotherDevice: kvStore.string(forKey: activeLibraryIdKey))
+    }
+
+    func openLibrary(chosenOnAnotherDevice storedID: String?) {
+        if let idString = storedID,
+           let uuid = UUID(uuidString: idString),
+           accounts.mayOpen(uuid, account: currentAccountID) {
             if uuid != activeLibraryId {
                 activeLibraryId = uuid
                 UserDefaults.standard.set(idString, forKey: activeLibraryIdKey)
                 // If the library entity exists, go to ready; otherwise it'll be picked up
                 // when CloudKit syncs the Library entity
-                if activeLibrary != nil {
+                // Never from the sign-in screen: this device may be signed out.
+                if activeLibrary != nil, state == .needsFolder {
                     state = .ready
                 }
             }

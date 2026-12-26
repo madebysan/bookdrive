@@ -2,9 +2,8 @@ import Foundation
 
 /// How a Google Drive request is authorized: an OAuth access token from Google Sign-In.
 ///
-/// Kept as an enum so the request-building code has one place to add a credential;
-/// an anonymous API-key path existed briefly and was removed because Google throttles
-/// anonymous file reads too aggressively for a library of this size.
+/// An enum so the request-building code has one place to add a credential. There is no
+/// anonymous access with an API key: Google limits it too tightly to read a large library.
 enum DriveCredential: Equatable {
     case bearer(String)
 

@@ -66,6 +66,7 @@ class LibraryViewModel: ObservableObject {
     }
     @Published var filter: LibraryFilter = .all
     @Published var selectedGenre: String? = nil
+    @Published var selectedNarrator: String? = nil
 
     /// Filtered and sorted books for display. Stored, not computed: the list reads it
     /// several times per render, and recomputing (a full sort with localized string
@@ -85,6 +86,27 @@ class LibraryViewModel: ObservableObject {
                     ? $0.count > $1.count
                     : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
+    }
+
+    /// Non-hidden books grouped by narrator, narrators with the most books first.
+    /// A book with several narrators appears under each; books with none are grouped
+    /// last under `Book.unknownNarrator`.
+    static func narratorGroups(_ books: [Book]) -> [(name: String, books: [Book])] {
+        var groups: [String: [Book]] = [:]
+        var unknown: [Book] = []
+        for book in books where !book.isHidden {
+            let names = book.narratorNames
+            if names.isEmpty { unknown.append(book) }
+            for name in names { groups[name, default: []].append(book) }
+        }
+        var result = groups.map { (name: $0.key, books: $0.value) }
+            .sorted {
+                $0.books.count != $1.books.count
+                    ? $0.books.count > $1.books.count
+                    : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        if !unknown.isEmpty { result.append((name: Book.unknownNarrator, books: unknown)) }
+        return result
     }
 
     /// Returns up to `limit` cover images for books in the given genre.
@@ -158,6 +180,7 @@ class LibraryViewModel: ObservableObject {
         // the next main-queue turn so the @Published properties hold their new values.
         let inputs = Publishers.CombineLatest4($books, $filter, $selectedGenre, $sortOrder)
             .map { _ in () }
+            .merge(with: $selectedNarrator.map { _ in () })
         let search = $searchText
             .removeDuplicates()
             .debounce(for: .milliseconds(120), scheduler: DispatchQueue.main)
@@ -184,7 +207,8 @@ class LibraryViewModel: ObservableObject {
 
     private func recomputeDisplayBooks() {
         let result = Self.filterAndSort(
-            books, filter: filter, genre: selectedGenre, searchText: searchText, sortOrder: sortOrder
+            books, filter: filter, genre: selectedGenre, narrator: selectedNarrator,
+            searchText: searchText, sortOrder: sortOrder
         )
         // Skip the publish (and the list redraw) when membership and order are unchanged;
         // rows observe their own Book for content changes.
@@ -205,11 +229,16 @@ class LibraryViewModel: ObservableObject {
         downloadManager.cancel(driveFileId: driveId)
     }
 
+    func cancelDownloads(in library: Library) {
+        for book in library.books as? Set<Book> ?? [] where isDownloading(book) { cancelDownload(for: book) }
+    }
+
     /// Pure filter + sort used to build `displayBooks`.
     static func filterAndSort(
         _ books: [Book],
         filter: LibraryFilter,
         genre selectedGenre: String?,
+        narrator selectedNarrator: String? = nil,
         searchText: String,
         sortOrder: SortOrder
     ) -> [Book] {
@@ -218,6 +247,13 @@ class LibraryViewModel: ObservableObject {
         // Filter by genre if one is selected
         if let genre = selectedGenre {
             result = result.filter { $0.displayGenre == genre }
+        }
+
+        if let narrator = selectedNarrator {
+            result = result.filter {
+                let names = $0.narratorNames
+                return narrator == Book.unknownNarrator ? names.isEmpty : names.contains(narrator)
+            }
         }
 
         // Apply library filter
@@ -351,13 +387,25 @@ class LibraryViewModel: ObservableObject {
                 throw DriveError.notAuthenticated
             }
 
+            let accountID = driveService.accountID
+            guard LibraryAccounts.shared.mayOpen(library.id, account: accountID) else {
+                throw DriveError.anotherAccount
+            }
+
             // Use recursive listing to include subfolders
             let started = Date()
             let driveResults = try await driveService.listMediaFilesRecursive(in: folderId, credential: credential)
             let listingSeconds = Date().timeIntervalSince(started)
 
+            // The user may have signed out while Drive was being listed
+            guard driveService.accountID == accountID else { return }
+            guard !LibrarySync.isFromAnotherDrive(driveResults, library: library, context: context) else {
+                throw DriveError.anotherAccount
+            }
+
             let outcome = LibrarySync.reconcile(driveResults: driveResults, library: library, context: context)
             saveRestoredHistory(in: library)
+            if let accountID { LibraryAccounts.shared.add(accountID, to: library.id) }
             print("[Shelf] Sync: \(outcome.listed) files in Drive, \(outcome.added) new, \(outcome.removed) removed, listed in \(String(format: "%.1f", listingSeconds))s")
 
             // The user may have switched libraries while Drive was being listed.
@@ -414,12 +462,28 @@ class LibraryViewModel: ObservableObject {
                 await self.fetchRemoteMetadata()
                 guard !Task.isCancelled else { break }
                 self.restoreReplacedBooks()
-                await self.lookUpMissingCovers()
+                if Self.looksUpCovers { await self.lookUpMissingCovers() }
             }
             if let self, self.enrichmentGeneration == generation {
                 self.enrichmentTask = nil
             }
         }
+    }
+
+    /// Waits until the current enrichment run (file reads, then cover lookups) ends
+    func waitForEnrichment() async {
+        while let task = enrichmentTask {
+            await task.value
+            if enrichmentTask == task { break }
+        }
+    }
+
+    /// Lets go of the open library, for example on sign-out
+    func close() {
+        cancelEnrichment()
+        currentLibrary = nil
+        books = []
+        error = nil
     }
 
     /// Stops the background passes, for example when switching libraries.
@@ -521,6 +585,7 @@ class LibraryViewModel: ObservableObject {
             book.title = nil
             book.author = nil
             book.genre = nil
+            book.narrator = nil
             book.year = 0
             book.rating = 0
             book.duration = 0
@@ -573,7 +638,7 @@ class LibraryViewModel: ObservableObject {
         }
         PersistenceController.shared.save()
 
-        // Same pipeline as syncWithDrive: filenames → API covers → AVFoundation
+        // File names first, so every book has a title while its file is read again
         let booksNeedingTitles = books.filter { !$0.metadataLoaded }
         for book in booksNeedingTitles {
             if let name = book.filePath {
@@ -619,7 +684,7 @@ class LibraryViewModel: ObservableObject {
         objectWillChange.send()
 
         // If no embedded cover was found, try the API waterfall
-        if book.coverArtData == nil, let title = book.title {
+        if Self.looksUpCovers, book.coverArtData == nil, let title = book.title {
             print("Cover lookup: trying API for \"\(title)\"")
             if let coverData = await CoverArtService.fetchCover(title: title, author: book.author) {
                 book.coverArtData = coverData
@@ -638,7 +703,13 @@ class LibraryViewModel: ObservableObject {
     private func fetchRemoteMetadata() async {
         // Snapshot: `books` can be swapped for another library while this runs
         let libraryBooks = books
-        let booksNeedingMetadata = libraryBooks.filter { $0.duration == 0 && $0.driveFileId != nil }
+        // Books never read, then books read before narrators were stored (tags only,
+        // no cover). Videos have no narrator tag, so they are not re-read for one.
+        let unread = libraryBooks.filter { $0.duration == 0 && $0.driveFileId != nil }
+        let missingNarrator = libraryBooks.filter {
+            $0.duration > 0 && $0.narrator == nil && $0.driveFileId != nil && !$0.isVideo
+        }
+        let booksNeedingMetadata = unread + missingNarrator
         guard !booksNeedingMetadata.isEmpty else {
             print("[Shelf] All books already have full metadata")
             return
@@ -646,9 +717,10 @@ class LibraryViewModel: ObservableObject {
 
         guard let credential = await driveService.credential(for: currentLibrary) else { return }
 
-        isFetchingMetadata = true
+        // Totals first: observers of isFetchingMetadata read them
         metadataProgress = 0
         metadataTotal = booksNeedingMetadata.count
+        isFetchingMetadata = true
         defer {
             isFetchingMetadata = false
             metadataQueue.removeAll()
@@ -715,18 +787,25 @@ class LibraryViewModel: ObservableObject {
 
                     let credentialForTask = currentCredential
                     let fileName = book.filePath
+                    // Already-read books only need their narrator tag
+                    let narratorOnly = book.duration > 0
                     active += 1
                     group.addTask { [weak self] in
                         guard let self else { return false }
                         guard let metadata = await MetadataExtractor.extractRemoteWithTimeout(
-                            driveFileId: driveId, credential: credentialForTask, timeout: timeout, skipCoverArt: false
+                            driveFileId: driveId, credential: credentialForTask, timeout: timeout,
+                            skipCoverArt: narratorOnly
                         ) else {
                             print("[Shelf] Metadata timeout: \(fileName ?? driveId)")
                             return false
                         }
 
                         await MainActor.run {
-                            self.applyMetadata(metadata, to: book, fileName: fileName)
+                            if narratorOnly {
+                                book.narrator = metadata.narrator ?? ""
+                            } else {
+                                self.applyMetadata(metadata, to: book, fileName: fileName)
+                            }
                         }
                         return true
                     }
@@ -771,6 +850,7 @@ class LibraryViewModel: ObservableObject {
         if let title = title { book.title = title }
         if let author = author { book.author = author }
         if let genre = metadata.genre { book.genre = genre }
+        book.narrator = metadata.narrator ?? ""
         if metadata.year > 0 { book.year = metadata.year }
         if metadata.duration > 0 { book.duration = metadata.duration }
         if let coverData = metadata.coverArtData {
@@ -785,8 +865,9 @@ class LibraryViewModel: ObservableObject {
     }
 
     /// Re-encodes cover data to at most 600 px on its longest side. Falls back to the
-    /// original bytes if they cannot be decoded.
-    static func boundedCoverData(_ data: Data, maxPixelSize: Int = 600) -> Data {
+    /// original bytes if they cannot be decoded. Nil for an image that is too large to open.
+    static func boundedCoverData(_ data: Data, maxPixelSize: Int = 600) -> Data? {
+        guard !CoverImageCache.isTooLarge(data) else { return nil }
         guard data.count > 200 * 1024,
               let image = CoverImageCache.decode(data, maxPixelSize: maxPixelSize),
               let jpeg = image.jpegData(compressionQuality: 0.85),
@@ -874,6 +955,14 @@ class LibraryViewModel: ObservableObject {
     }
 
     // MARK: - Cover Art Lookup
+
+    static let looksUpCoversKey = "looksUpCoversOnline"
+
+    /// Whether covers are looked up by themselves, which sends titles and authors to the
+    /// services in `CoverArtService`. On unless the user turned it off.
+    static var looksUpCovers: Bool {
+        UserDefaults.standard.object(forKey: looksUpCoversKey) as? Bool ?? true
+    }
 
     /// Searches free APIs (iTunes, Google Books, Open Library) for cover art on books
     /// whose file carried no embedded art. Runs after the AVFoundation pass, one book

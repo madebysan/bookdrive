@@ -13,7 +13,7 @@ struct RootView: View {
     @State private var playerVM: PlayerViewModel?
 
     var body: some View {
-        // Fix 2: Show error screen if Core Data failed to load
+        // Without the database there is nothing to show
         if let error = PersistenceController.loadError {
             ContentUnavailableView(
                 "Database Error",
@@ -53,6 +53,12 @@ struct RootView: View {
         }
         .onChange(of: auth.isSignedIn) { _, isSignedIn in
             appVM.updateState(isSignedIn: isSignedIn)
+            if !isSignedIn {
+                // Nothing of this account may keep playing, downloading or being read
+                playerVM?.close()
+                downloadManager?.cancelAll()
+                libraryVM?.close()
+            }
         }
         .onAppear {
             // Services need no credential to exist; each request resolves its own.
@@ -68,9 +74,11 @@ struct RootView: View {
 
     private func setupServices() {
         guard driveService == nil else { return }
-        let drive = GoogleDriveService(auth: auth)
-        let download = DownloadManager(driveService: drive)
-        let library = LibraryViewModel(driveService: drive, downloadManager: download)
+        // Shared with the background tasks, which may have created them already
+        let services = AppServices.shared
+        let drive = services.drive
+        let download = services.downloads
+        let library = services.library
         let player = PlayerViewModel(audioService: audioService, driveService: drive)
         player.libraryVM = library
 

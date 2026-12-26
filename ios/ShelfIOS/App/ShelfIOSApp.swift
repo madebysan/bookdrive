@@ -3,10 +3,30 @@ import SwiftUI
 @main
 struct ShelfIOSApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+    var body: some Scene {
+        WindowGroup {
+            #if DEBUG
+            if let screenshotMode = AppStoreScreenshotMode.current {
+                AppStoreScreenshotRootView(mode: screenshotMode)
+            } else {
+                MainAppView()
+            }
+            #else
+            MainAppView()
+            #endif
+        }
+    }
+}
+
+/// The real app. Reads the shared services here rather than in `ShelfIOSApp`, so the
+/// screenshot fixture, which builds its own throwaway set, never creates them.
+private struct MainAppView: View {
     let persistence = PersistenceController.shared
-    @StateObject private var auth = GoogleAuthService()
-    @StateObject private var appVM = AppViewModel()
+    @ObservedObject private var auth = AppServices.shared.auth
+    @ObservedObject private var appVM = AppServices.shared.appVM
     @AppStorage("appearance") private var appearance: Int = 0
+    @Environment(\.scenePhase) private var scenePhase
 
     private var preferredColorScheme: ColorScheme? {
         switch appearance {
@@ -16,21 +36,7 @@ struct ShelfIOSApp: App {
         }
     }
 
-    var body: some Scene {
-        WindowGroup {
-            #if DEBUG
-            if let screenshotMode = AppStoreScreenshotMode.current {
-                AppStoreScreenshotRootView(mode: screenshotMode)
-            } else {
-                mainView
-            }
-            #else
-            mainView
-            #endif
-        }
-    }
-
-    private var mainView: some View {
+    var body: some View {
         RootView()
             .environment(\.managedObjectContext, persistence.container.viewContext)
             .environmentObject(auth)
@@ -39,6 +45,12 @@ struct ShelfIOSApp: App {
             .onOpenURL { url in
                 // Handle Google Sign-In OAuth redirect
                 _ = auth.handleURL(url)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // Ask iOS for an overnight run to pick up new books and unread files
+                if phase == .background, appVM.state == .ready {
+                    BackgroundSync.shared.scheduleCatchUp()
+                }
             }
     }
 }

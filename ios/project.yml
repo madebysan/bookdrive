@@ -17,6 +17,8 @@ targets:
     platform: iOS
     sources:
       - ShelfIOS
+    configFiles:
+      Debug: Config/Debug.xcconfig
     settings:
       base:
         INFOPLIST_FILE: ShelfIOS/Info.plist

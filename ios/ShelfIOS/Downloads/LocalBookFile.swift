@@ -76,6 +76,22 @@ enum LocalBookFile {
         filesChanged()
     }
 
+    /// The files of a library's books that no other library uses. An old-style name that a book
+    /// elsewhere shares is left out too, because the file could be that book's.
+    static func files(usedOnlyBy library: Library, in context: NSManagedObjectContext) -> [URL] {
+        let request: NSFetchRequest<Book> = Book.fetchRequest()
+        guard let allBooks = try? context.fetch(request) else { return [] }
+        let books = allBooks.filter { $0.library == library }
+        let others = allBooks.filter { $0.library != library }
+        let namesInUse = Set(others.compactMap { $0.localFileURL?.lastPathComponent }).union(others.compactMap(\.filePath))
+        return books.compactMap(\.localFileURL).filter { !namesInUse.contains($0.lastPathComponent) }
+    }
+
+    static func delete(_ files: [URL]) {
+        for url in files { try? FileManager.default.removeItem(at: url) }
+        filesChanged()
+    }
+
     /// Deletes files that no book uses, such as the old copy of a file that was replaced in
     /// Drive. A file stays if it is named after the Drive ID of a book in any library, or has
     /// an old-style name that a book outside `books` shares, because it could be that book's.

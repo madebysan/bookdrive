@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate this app's framed App Store screenshots. Shared by every app; app details live in slots.json.
+# Regenerate this app's framed App Store screenshots. App details live in slots.json.
 #
 #   scripts/store-screenshots/generate.sh               clean build, capture (Simulator, or this Mac for "platform": "macos"), frame
 #   scripts/store-screenshots/generate.sh --frame-only  re-frame the latest capture (caption/style edits)
@@ -64,7 +64,7 @@ sys.stdout.write(''.join(arg + '\\0' for arg in json.load(open('$HERE/slots.json
   PLATFORM="$(python3 -c "import json; print(json.load(open('$HERE/slots.json')).get('platform', 'ios'))")"
   if [[ "$PLATFORM" == "macos" ]]; then
     # Mac apps run on this Mac. The app's screenshot mode owns its appearance, window size and demo data,
-    # and must not read or write san's real settings (see the skill's references/adopting.md).
+    # and must not read or write the user's real settings.
     DESTINATION="platform=macOS"
     PRODUCTS="$CONFIGURATION"
     python3 -c "import json,sys; json.dump(dict(platform='macos', macos=sys.argv[1], xcode=sys.argv[2], configuration=sys.argv[3], appearance=sys.argv[4]), open(sys.argv[5], 'w'), indent=2)" \
